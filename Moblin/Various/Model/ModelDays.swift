@@ -155,9 +155,12 @@ extension Model {
             if heat == .critical || free < 20_000_000_000 {
                 target = .allDay
                 reason = heat == .critical ? "hot" : "low storage"
-            } else if heat == .serious || free < 50_000_000_000 {
+            } else if daysOldChip, heat == .serious {
+                target = .allDay
+                reason = "hot"
+            } else if heat == .serious || free < 50_000_000_000 || daysOldChip {
                 target = .smooth
-                reason = heat == .serious ? "hot" : "low storage"
+                reason = heat == .serious ? "hot" : free < 50_000_000_000 ? "low storage" : nil
             } else if daysCameraHas4K() {
                 target = .max
             } else {
@@ -204,6 +207,17 @@ extension Model {
 }
 
 @MainActor private var daysThermalReduced = false
+
+/// user-req: never lag or crash mid-take; A12/A13 phones (XS, XR, 11) overheat and drop frames at 4K, so Auto tops out at 1080p60.
+private let daysOldChip: Bool = {
+    var info = utsname()
+    uname(&info)
+    let model = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    guard model.hasPrefix("iPhone"), let major = Int(model.dropFirst(6).prefix { $0 != "," }) else {
+        return false
+    }
+    return major <= 12
+}()
 
 @MainActor
 final class DaysQuality: ObservableObject {

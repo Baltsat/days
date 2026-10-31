@@ -734,7 +734,7 @@ struct DaysDimView: View {
             }
         }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-            dim.tick(active: model.isRecording && model.showingPanel == .none && !model.showStealthMode
+            dim.tick(active: (model.isRecording || DaysGovernor.charging && daysNetStatus.queueCount > 0) && model.showingPanel == .none && !model.showStealthMode
                 && !DaysPrompter.shared.shown)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in

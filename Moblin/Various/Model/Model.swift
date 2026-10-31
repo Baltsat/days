@@ -2360,7 +2360,8 @@ final class Model: NSObject, ObservableObject {
     }
 
     func updateScreenAutoOff() {
-        UIApplication.shared.isIdleTimerDisabled = (showingRemoteControl || isLive || isRecording || isChatPhone())
+        let uploading = DaysGovernor.charging && daysNetStatus.queueCount > 0
+        UIApplication.shared.isIdleTimerDisabled = (showingRemoteControl || isLive || isRecording || isChatPhone() || uploading)
     }
 
     func reloadConnections() {

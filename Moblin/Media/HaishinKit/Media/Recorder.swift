@@ -69,6 +69,9 @@ final class Recorder: NSObject, @unchecked Sendable {
     private var writer: AVAssetWriter?
     private var audioWriterInput: (any WriterInput)?
     private var videoWriterInput: (any WriterInput)?
+    private var firstVideoAt: CMTime = .invalid
+    private var silentAudio = false
+    private var lastAudioAt: CMTime = .invalid
     private var audioConverter: AVAudioConverter?
     private var audioOutputFormat: AVAudioFormat?
     private var basePresentationTimeStamp: CMTime = .invalid
@@ -146,6 +149,11 @@ final class Recorder: NSObject, @unchecked Sendable {
             return
         }
         queue.async {
+            self.lastAudioAt = presentationTimeStamp
+            if self.silentAudio {
+                self.silentAudio = false
+                daysLog("recorder: mic is back")
+            }
             self.appendAudioInternal(sampleBuffer, presentationTimeStamp)
         }
     }
@@ -251,7 +259,52 @@ final class Recorder: NSObject, @unchecked Sendable {
         }
     }
 
+    private func fillSilence(_ sampleBuffer: CMSampleBuffer) {
+        guard writer != nil else {
+            return
+        }
+        let now = sampleBuffer.presentationTimeStamp
+        if audioWriterInput == nil {
+            if !firstVideoAt.isValid {
+                firstVideoAt = now
+            }
+            guard (now - firstVideoAt).seconds > 3 else {
+                return
+            }
+            silentAudio = true
+            daysLog("recorder: no mic audio after 3 s, recording with silence")
+        }
+        guard silentAudio, let format = audioConverter?.inputFormat ?? AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1) else {
+            return
+        }
+        let start = basePresentationTimeStamp.isValid && nextAudioPresentationTimeStamp.isValid
+            ? basePresentationTimeStamp + nextAudioPresentationTimeStamp
+            : now - CMTime(value: 1024, timescale: CMTimeScale(format.sampleRate))
+        let frames = AVAudioFrameCount(((now - start).seconds * format.sampleRate).rounded())
+        guard frames > 0, frames < AVAudioFrameCount(format.sampleRate), let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else {
+            return
+        }
+        buffer.frameLength = frames
+        for audioBuffer in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
+            if let data = audioBuffer.mData {
+                memset(data, 0, Int(audioBuffer.mDataByteSize))
+            }
+        }
+        if let silence = buffer.makeSampleBuffer(start) {
+            appendAudioInternal(silence, start)
+        }
+    }
+
     private func appendVideoInternal(_ sampleBuffer: CMSampleBuffer) {
+        if !silentAudio, audioWriterInput != nil, lastAudioAt.isValid,
+           (sampleBuffer.presentationTimeStamp - lastAudioAt).seconds > 1.5
+        {
+            silentAudio = true
+            daysLog("recorder: mic went quiet, filling silence")
+        }
+        if audioWriterInput == nil || silentAudio {
+            fillSilence(sampleBuffer)
+        }
         guard let writer,
               let input = getVideoWriterInput(sampleBuffer: sampleBuffer),
               isReadyForStartWriting(writer: writer)
@@ -547,6 +600,10 @@ final class Recorder: NSObject, @unchecked Sendable {
 
     private func reset() {
         daysRecorderWriting = false
+        daysRecorderInputs = "video=\(videoWriterInput != nil) audio=\(audioWriterInput != nil)"
+        firstVideoAt = .invalid
+        lastAudioAt = .invalid
+        silentAudio = false
         writer = nil
         audioWriterInput = nil
         videoWriterInput = nil
@@ -566,6 +623,7 @@ final class Recorder: NSObject, @unchecked Sendable {
 }
 
 nonisolated(unsafe) var daysRecorderWriting = false
+nonisolated(unsafe) var daysRecorderInputs = ""
 let daysFallbackBitrateKey = "daysFallbackBitrate"
 
 /// science-ref: Mac VT HEVC re-encode of a 4K phone take, 0.65 ≈ 22 Mbps SSIM 0.990 (Camera-app parity); DataRateLimits

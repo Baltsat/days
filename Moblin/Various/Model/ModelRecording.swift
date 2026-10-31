@@ -93,24 +93,49 @@ extension Model {
             audioBitrate: audioBitrate != 0 ? audioBitrate : nil,
             hdr: database.color.space == .hlgBt2020
         )
-        daysWatchRecorder(attempt: 1)
+        daysWatchRecorder(attempt: daysNextAttempt)
+        daysNextAttempt = 1
     }
 
     private func daysWatchRecorder(attempt: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt <= 2 ? 4 : 15)) {
             guard self.isRecording, self.isRecorderRecording, !daysRecorderWriting else {
                 return
             }
-            logger.info("recorder: not writing after 4 s, reloading audio (attempt \(attempt))")
-            self.reloadAudioSession()
-            if attempt >= 2 {
-                self.stopRecorderIfNeeded(forceStop: true)
-                _ = self.resumeRecording()
-            } else {
-                self.daysWatchRecorder(attempt: attempt + 1)
+            daysLog("recorder: not writing (attempt \(attempt), \(daysRecorderInputs))")
+            switch attempt {
+            case 1:
+                self.reloadAudioSession()
+            case 2, 3, 4:
+                daysNextAttempt = attempt + 1
+                self.daysRestartRecorder(attachCamera: attempt >= 3)
+                return
+            default:
+                daysLog("recorder: gave up after \(attempt) attempts")
+                self.stopRecording(toastTitle: String(localized: "Recording failed"),
+                                   toastSubTitle: String(localized: "Camera or mic is busy. Tap record again."))
+                return
             }
+            self.daysWatchRecorder(attempt: attempt + 1)
         }
     }
+
+    func daysRestartRecorder(attachCamera: Bool) {
+        let old = currentRecording?.url()
+        stopRecorderIfNeeded(forceStop: true)
+        if let old, old.fileSize == 0 {
+            try? FileManager.default.removeItem(at: old)
+        }
+        if attachCamera {
+            sceneUpdated(attachCamera: true, updateRemoteScene: false)
+        }
+        _ = resumeRecording()
+    }
+}
+
+@MainActor private var daysNextAttempt = 1
+
+extension Model {
 
     func stopRecorderIfNeeded(forceStop: Bool = false) {
         guard isRecorderRecording else {

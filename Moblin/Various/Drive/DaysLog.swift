@@ -11,10 +11,16 @@ final class DaysLog: @unchecked Sendable {
         return formatter
     }()
 
+    private let queue = DispatchQueue(label: "days.log", qos: .utility)
+
     func write(_ text: String) {
+        let line = "\(formatter.string(from: Date())) \(text)\n"
+        queue.async { self.append(line) }
+    }
+
+    private func append(_ line: String) {
         lock.lock()
         defer { lock.unlock() }
-        let line = "\(formatter.string(from: Date())) \(text)\n"
         do {
             if FileManager.default.fileExists(atPath: url.path) {
                 let handle = try FileHandle(forWritingTo: url)

@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-struct DaysQueueItem: Codable, Identifiable, Sendable {
+struct DaysQueueItem: Codable, Identifiable, Sendable, Equatable {
     var name: String
     var startMs: Int64
     var driveAcked: Int64 = 0
@@ -65,7 +65,12 @@ final class DaysQueue: ObservableObject {
 
     func apply(_ name: String, startMs: Int64?, _ change: (inout DaysQueueItem) -> Void) {
         if let index = items.firstIndex(where: { $0.name == name }) {
-            change(&items[index])
+            var item = items[index]
+            change(&item)
+            guard item != items[index] else {
+                return
+            }
+            items[index] = item
         } else {
             var item = DaysQueueItem(name: name, startMs: startMs ?? Int64(Date().timeIntervalSince1970 * 1000))
             if let pending = pendingYouTube, Date().timeIntervalSince(pending.at) < 600 {

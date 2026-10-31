@@ -370,6 +370,7 @@ struct DaysVerdict {
 @MainActor
 final class DaysIndex: ObservableObject {
     private var requeued = Set<String>()
+    private var lastHistory: Data?
     private var probed = Set<String>()
     static let shared = DaysIndex()
 
@@ -443,11 +444,37 @@ final class DaysIndex: ObservableObject {
                 return
             }
         #endif
+        Task.detached(priority: .utility) {
+            let dir = URL.documentsDirectory.appending(component: "Recordings")
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            var removed = 0
+            for name in names where name.hasPrefix("Recording_") {
+                let url = dir.appending(component: name)
+                guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                      (attributes[.size] as? Int) == 0,
+                      let modified = attributes[.modificationDate] as? Date,
+                      Date().timeIntervalSince(modified) > 120
+                else {
+                    continue
+                }
+                try? FileManager.default.removeItem(at: url)
+                removed += 1
+            }
+            if removed > 0 {
+                daysLog("index removed \(removed) empty recordings")
+            }
+        }
+        NotificationCenter.default.publisher(for: .daysRecorderStalled).sink { [weak model] _ in
+            guard let model, model.isRecording, model.isRecorderRecording else {
+                return
+            }
+            model.daysRestartRecorder(attachCamera: true)
+        }.store(in: &cancellables)
         model.$isRecording.removeDuplicates().sink { [weak self] value in
             self?.recordingChanged(value)
         }.store(in: &cancellables)
-        daysQueue.$items.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.rebuildPhone() }
+        daysQueue.$items.dropFirst().throttle(for: .seconds(3), scheduler: DispatchQueue.main, latest: true).sink { [weak self] _ in
+            self?.rebuildPhone()
         }.store(in: &cancellables)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
             self?.startPulling()
@@ -464,6 +491,7 @@ final class DaysIndex: ObservableObject {
         startPulling()
         pushTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.model?.updateScreenAutoOff()
                 guard let self, self.phoneRecording || daysQueue.items.contains(where: { !$0.driveDone }) else {
                     return
                 }
@@ -636,7 +664,8 @@ final class DaysIndex: ObservableObject {
                              live: live,
                              scenes: scenes)
         phone.titles = UserDefaults.standard.dictionary(forKey: daysPhoneTitlesKey) as? [String: String] ?? [:]
-        if let data = phone.encoded() {
+        if let data = phone.encoded(), data != lastHistory {
+            lastHistory = data
             UserDefaults.standard.set(data, forKey: daysIndexHistoryKey)
         }
         rebuild()
@@ -1035,12 +1064,17 @@ final class DaysIndex: ObservableObject {
         }
     }
 
-    private func localRecordings() -> [(url: URL, ms: Int64)] {
-        let dir = URL.documentsDirectory.appending(component: "Recordings")
+    private static let recordingFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Makassar")
         formatter.dateFormat = "yyyy-MM-dd_HHmmss"
+        return formatter
+    }()
+
+    private func localRecordings() -> [(url: URL, ms: Int64)] {
+        let dir = URL.documentsDirectory.appending(component: "Recordings")
+        let formatter = Self.recordingFormatter
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         return names.compactMap { name -> (URL, Int64)? in
             guard name.hasPrefix("Recording_"), name.hasSuffix(".mp4"),

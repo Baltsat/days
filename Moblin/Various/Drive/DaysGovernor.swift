@@ -17,6 +17,7 @@ final class DaysGovernor: @unchecked Sendable {
     private var powered = false
     private var sent = 0
     private var tickAt = Date()
+    private var stalls = 0
 
     static var bytesPerSecond: Double {
         shared.lock.withLock { shared.rate }
@@ -93,10 +94,16 @@ final class DaysGovernor: @unchecked Sendable {
     private func tick() {
         let thermal = ProcessInfo.processInfo.thermalState
         let charging = Self.charging
-        let (bps, delta, sentRate): (Double, Int, Int) = lock.withLock {
+        let (bps, delta, sentRate, stalled): (Double, Int, Int, Bool) = lock.withLock {
             let delta = dropped - lastDropped
             lastDropped = dropped
-            let sentRate = Int(Double(sent) / max(Date().timeIntervalSince(tickAt), 1))
+            let interval = max(Date().timeIntervalSince(tickAt), 1)
+            stalls = Double(delta) >= interval * 25 ? stalls + 1 : 0
+            let stalled = stalls >= 2
+            if stalled {
+                stalls = 0
+            }
+            let sentRate = Int(Double(sent) / interval)
             sent = 0
             tickAt = Date()
             if thermal == .critical {
@@ -108,7 +115,13 @@ final class DaysGovernor: @unchecked Sendable {
             } else {
                 rate = min(rate + 250_000, Self.maxRate)
             }
-            return (rate, delta, sentRate)
+            return (rate, delta, sentRate, stalled)
+        }
+        if stalled {
+            daysLog("governor: recorder stalled (\(delta) frames dropped), starting a fresh file")
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .daysRecorderStalled, object: nil)
+            }
         }
         daysLog("governor bps=\(Int(bps)) sent=\(sentRate) thermal=\(thermal.rawValue) dropped=\(delta) lanes=\(Self.lanes) charging=\(charging)")
         driveUploader.event(
@@ -116,4 +129,8 @@ final class DaysGovernor: @unchecked Sendable {
             detail: "{\"limit\":\(Int(bps)),\"sent\":\(sentRate),\"dropped\":\(delta),\"thermal\":\(thermal.rawValue),\"charging\":\(charging)}"
         )
     }
+}
+
+extension Notification.Name {
+    static let daysRecorderStalled = Notification.Name("daysRecorderStalled")
 }

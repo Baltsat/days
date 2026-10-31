@@ -1203,7 +1203,7 @@ private actor DriveEngine {
                 daysNetStatus.queueBytes = bytes
             }
         }
-        guard publishText else {
+        guard publishText, DaysNet.shared.canUpload() else {
             return
         }
         let background = pending.contains { $0.manifest.bgActive }
