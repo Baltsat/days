@@ -73,7 +73,7 @@ enum DaysPlayer {
             guard let token = try? await driveAuth.accessToken() else {
                 busy = false
                 if let youtube {
-                    UIApplication.shared.open(youtube)
+                    await UIApplication.shared.open(youtube)
                 }
                 return
             }
