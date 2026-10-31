@@ -69,7 +69,7 @@ enum DaysPlayer {
             return
         }
         busy = true
-        Task {
+        Task { @MainActor in
             guard let token = try? await driveAuth.accessToken() else {
                 busy = false
                 if let youtube {
