@@ -244,13 +244,6 @@ private struct DaysSeasonInfo {
     }
 }
 
-private struct DaysWatch: Identifiable {
-    let url: URL
-    var id: URL {
-        url
-    }
-}
-
 struct DaysSeasonsSection: View {
     @ObservedObject var index: DaysIndex
     @ObservedObject private var recaps = DaysRecaps.shared
@@ -258,7 +251,6 @@ struct DaysSeasonsSection: View {
     let onDay: (String) -> Void
     @State private var selected: Int?
     @State private var choosing = false
-    @State private var watching: DaysWatch?
 
     private var current: Int {
         index.seasons.first?.n ?? 1
@@ -306,11 +298,6 @@ struct DaysSeasonsSection: View {
                         }
                     }
                     choosing = false
-                }
-            }
-            .fullScreenCover(item: $watching) { watch in
-                DaysFullPlayer(url: watch.url) {
-                    watching = nil
                 }
             }
         }
@@ -368,7 +355,7 @@ struct DaysSeasonsSection: View {
                 HStack(spacing: 10) {
                     Button {
                         if let recap {
-                            watching = DaysWatch(url: recap)
+                            DaysPlayer.play(url: recap)
                         } else if let latest = info.lived.first {
                             onDay(latest.id)
                         }
@@ -385,7 +372,7 @@ struct DaysSeasonsSection: View {
                     .disabled(recap == nil && info.lived.isEmpty)
                     if let teaser {
                         Button {
-                            watching = DaysWatch(url: teaser)
+                            DaysPlayer.play(url: teaser)
                         } label: {
                             Label("Trailer", systemImage: "film")
                                 .font(rounded(15, .semibold))
@@ -608,37 +595,5 @@ private struct DaysSeasonPicker: View {
             }
         }
         .preferredColorScheme(.dark)
-    }
-}
-
-private struct DaysFullPlayer: View {
-    let url: URL
-    let close: () -> Void
-    @State private var player: AVPlayer?
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
-            if let player {
-                VideoPlayer(player: player).ignoresSafeArea()
-            }
-            Button {
-                player?.pause()
-                close()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-            }
-            .padding(.leading, 8)
-        }
-        .onAppear {
-            player = AVPlayer(url: url)
-            player?.play()
-        }
-        .onDisappear {
-            player?.pause()
-        }
     }
 }

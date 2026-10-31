@@ -219,6 +219,7 @@ struct DaysThumb: View {
 
 struct DaysScrubThumb: View {
     let angle: DaysAngle
+    let startMs: Int64
     @State private var fraction: Double?
     @State private var sheetReady = false
     @State private var axisLocked = false
@@ -230,19 +231,7 @@ struct DaysScrubThumb: View {
     }
 
     private func open(at fraction: Double?) {
-        guard let id = angle.youtube else {
-            if let url = angle.driveId.flatMap({ daysDriveFileUrl($0) }) {
-                UIApplication.shared.open(url)
-            }
-            return
-        }
-        var text = "https://youtu.be/\(id)"
-        if let fraction, let sprite = angle.sprite {
-            text += "?t=\(sprite.seconds(at: fraction))"
-        }
-        if let url = URL(string: text) {
-            UIApplication.shared.open(url)
-        }
+        DaysPlayer.play(angle: angle, startMs: startMs, at: fraction.flatMap { f in angle.sprite.map { Double($0.seconds(at: f)) } })
     }
 
     var body: some View {
@@ -358,7 +347,7 @@ struct DaysSceneCard: View {
             ZStack(alignment: .bottomTrailing) {
                 Group {
                     if let main {
-                        DaysScrubThumb(angle: main)
+                        DaysScrubThumb(angle: main, startMs: scene.startMs)
                     } else {
                         DaysThumb(id: nil, label: "Scene")
                     }
@@ -366,13 +355,16 @@ struct DaysSceneCard: View {
                 .frame(height: height)
                 .frame(maxWidth: .infinity)
                 if let second {
-                    DaysAngleLink(youtube: second.youtube, drive: second.driveId) {
+                    Button {
+                        DaysPlayer.play(angle: second, startMs: scene.startMs)
+                    } label: {
                         DaysThumb(id: second.thumbs.last, label: second.label)
                             .frame(width: 84, height: 48)
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(.black, lineWidth: 2))
                             .padding(10)
                     }
+                    .buttonStyle(.plain)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -409,19 +401,8 @@ struct DaysSceneList: View {
         let full = scenes.filter { !$0.isShort(now: now) }.reversed() as [DaysScene]
         let short = scenes.filter { $0.isShort(now: now) }.reversed() as [DaysScene]
         return VStack(alignment: .leading, spacing: 14) {
-            if full.count > 3 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(full) { scene in
-                            DaysSceneCard(scene: scene, tz: tz, height: 172) { open(scene.id) }
-                                .frame(width: 300)
-                        }
-                    }
-                }
-            } else {
-                ForEach(full) { scene in
-                    DaysSceneCard(scene: scene, tz: tz) { open(scene.id) }
-                }
+            ForEach(full) { scene in
+                DaysSceneCard(scene: scene, tz: tz, height: 196) { open(scene.id) }
             }
             if !short.isEmpty {
                 Button {
@@ -532,6 +513,24 @@ struct DaysDayView: View {
         }
     }
 
+    private func dayButton(_ icon: String, offset: Int) -> some View {
+        let list = withFootage
+        let position = list.firstIndex { $0.id == episodeId }
+        let enabled = position.map { list.indices.contains($0 + offset) } ?? false
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            move(offset)
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 40, height: 40)
+                .background(DaysUI.surface, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.3)
+    }
+
     var body: some View {
         let episode = index.episode(episodeId)
         return ScrollView {
@@ -541,9 +540,14 @@ struct DaysDayView: View {
                 }
                 if let episode {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(daysWeekday(episode.day, tz: index.tz))
-                            .font(.system(size: 40, weight: .semibold))
-                            .tracking(-1.2)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(daysWeekday(episode.day, tz: index.tz))
+                                .font(.system(size: 40, weight: .semibold))
+                                .tracking(-1.2)
+                            Spacer()
+                            dayButton("chevron.left", offset: 1)
+                            dayButton("chevron.right", offset: -1)
+                        }
                         Text("Season \(episode.season) \u{00B7} Episode \(episode.number) \u{00B7} \(daysDuration(episode.durationMs(now: daysNow())))")
                             .font(.system(size: 14))
                             .foregroundStyle(DaysUI.muted)
@@ -559,17 +563,6 @@ struct DaysDayView: View {
         .background(DaysUI.bg.ignoresSafeArea())
         .background(DaysSwipeBack())
         .navigationBarHidden(true)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 40).onEnded { value in
-                guard value.startLocation.x > 24, !DaysScrubState.shared.active,
-                      abs(value.translation.width) > 80,
-                      abs(value.translation.width) > abs(value.translation.height) * 1.5
-                else {
-                    return
-                }
-                move(value.translation.width > 0 ? 1 : -1)
-            }
-        )
     }
 }
 

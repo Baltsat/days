@@ -40,6 +40,7 @@ extension Model {
             return
         }
         macrosEventOccurred(MacroEvent(event: .stopRecording))
+        daysNextAttempt = 1
         DaysPlace.shared.takeStopped()
         DaysTake.shared.end()
         setIsRecording(value: false)
@@ -98,8 +99,10 @@ extension Model {
     }
 
     private func daysWatchRecorder(attempt: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt <= 2 ? 4 : 15)) {
-            guard self.isRecording, self.isRecorderRecording, !daysRecorderWriting else {
+        daysWatchGeneration += 1
+        let generation = daysWatchGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 1 ? 7 : attempt == 2 ? 4 : 15)) {
+            guard generation == daysWatchGeneration, self.isRecording, self.isRecorderRecording, !daysRecorderWriting else {
                 return
             }
             daysLog("recorder: not writing (attempt \(attempt), \(daysRecorderInputs))")
@@ -129,11 +132,14 @@ extension Model {
         if attachCamera {
             sceneUpdated(attachCamera: true, updateRemoteScene: false)
         }
-        _ = resumeRecording()
+        if !resumeRecording() {
+            daysNextAttempt = 1
+        }
     }
 }
 
 @MainActor private var daysNextAttempt = 1
+@MainActor private var daysWatchGeneration = 0
 
 extension Model {
 

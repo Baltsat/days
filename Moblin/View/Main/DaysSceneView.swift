@@ -16,7 +16,7 @@ struct DaysSceneView: View {
                     header(scene)
                     VStack(spacing: 0) {
                         ForEach(["screen", "face", "phone"], id: \.self) { name in
-                            angleSection(name: name, angle: scene.angle(name))
+                            angleSection(name: name, angle: scene.angle(name), startMs: scene.startMs)
                         }
                     }
                     Text("Originals in Drive: Days/\(episode.id.replacingOccurrences(of: "-", with: "/"))")
@@ -77,7 +77,7 @@ struct DaysSceneView: View {
     }
 
     @ViewBuilder
-    private func angleSection(name: String, angle: DaysAngle?) -> some View {
+    private func angleSection(name: String, angle: DaysAngle?, startMs: Int64) -> some View {
         let label = DaysAngle(angle: name, bytes: 0, uploaded: 0).label
         if let angle {
             VStack(alignment: .leading, spacing: 12) {
@@ -86,28 +86,34 @@ struct DaysSceneView: View {
                     Spacer()
                     Text(detail(angle)).font(.system(size: 13)).foregroundStyle(Color(white: 0.7))
                 }
-                DaysScrubThumb(angle: angle)
+                DaysScrubThumb(angle: angle, startMs: startMs)
                     .frame(height: 190)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                 if angle.thumbs.count > 1 {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            ForEach(angle.thumbs, id: \.self) { id in
-                                DaysAngleLink(youtube: angle.youtube, drive: angle.driveId) {
+                            ForEach(Array(angle.thumbs.enumerated()), id: \.element) { position, id in
+                                Button {
+                                    let fraction = Double(position + 1) / Double(angle.thumbs.count + 1)
+                                    DaysPlayer.play(angle: angle, startMs: startMs, at: angle.sprite.map { Double($0.seconds(at: fraction)) })
+                                } label: {
                                     DaysThumb(id: id, label: label)
                                         .frame(width: 96, height: 54)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
                 }
-                if let url = daysWatchUrl(youtube: angle.youtube, drive: angle.driveId) {
-                    Link(destination: url) {
+                if daysWatchUrl(youtube: angle.youtube, drive: angle.driveId) != nil || angle.angle == "phone" {
+                    Button {
+                        DaysPlayer.play(angle: angle, startMs: startMs)
+                    } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "play.fill").font(.system(size: 11))
-                            Text(angle.youtube == nil ? "Open in Drive" : "Watch on YouTube")
+                            Text("Play")
                                 .font(.system(size: 15, weight: .semibold))
                         }
                         .foregroundStyle(.black)

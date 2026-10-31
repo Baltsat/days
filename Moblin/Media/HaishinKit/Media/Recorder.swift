@@ -71,6 +71,8 @@ final class Recorder: NSObject, @unchecked Sendable {
     private var videoWriterInput: (any WriterInput)?
     private var firstVideoAt: CMTime = .invalid
     private var silentAudio = false
+    private var silentStart = false
+    private var micBackAt: Date?
     private var lastAudioAt: CMTime = .invalid
     private var audioConverter: AVAudioConverter?
     private var audioOutputFormat: AVAudioFormat?
@@ -150,6 +152,16 @@ final class Recorder: NSObject, @unchecked Sendable {
         }
         queue.async {
             self.lastAudioAt = presentationTimeStamp
+            if self.silentStart {
+                if self.micBackAt.map({ Date().timeIntervalSince($0) > 5 }) ?? true {
+                    self.micBackAt = Date()
+                    daysLog("recorder: mic is back, starting a fresh file with sound")
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .daysRecorderStalled, object: nil)
+                    }
+                }
+                return
+            }
             if self.silentAudio {
                 self.silentAudio = false
                 daysLog("recorder: mic is back")
@@ -272,18 +284,24 @@ final class Recorder: NSObject, @unchecked Sendable {
                 return
             }
             silentAudio = true
+            silentStart = true
             daysLog("recorder: no mic audio after 3 s, recording with silence")
         }
         guard silentAudio, let format = audioConverter?.inputFormat ?? AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1) else {
             return
         }
-        let start = basePresentationTimeStamp.isValid && nextAudioPresentationTimeStamp.isValid
+        let chunk = CMTime(value: 1024, timescale: CMTimeScale(format.sampleRate))
+        let next = basePresentationTimeStamp.isValid && nextAudioPresentationTimeStamp.isValid
             ? basePresentationTimeStamp + nextAudioPresentationTimeStamp
-            : now - CMTime(value: 1024, timescale: CMTimeScale(format.sampleRate))
-        let frames = AVAudioFrameCount(((now - start).seconds * format.sampleRate).rounded())
-        guard frames > 0, frames < AVAudioFrameCount(format.sampleRate), let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else {
+            : now - chunk
+        let start = max(next, now - CMTime(seconds: 0.5, preferredTimescale: 48000))
+        let count = ((now - start).seconds * format.sampleRate).rounded()
+        guard count >= 1, count < format.sampleRate,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))
+        else {
             return
         }
+        let frames = AVAudioFrameCount(count)
         buffer.frameLength = frames
         for audioBuffer in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
             if let data = audioBuffer.mData {
@@ -604,6 +622,8 @@ final class Recorder: NSObject, @unchecked Sendable {
         firstVideoAt = .invalid
         lastAudioAt = .invalid
         silentAudio = false
+        silentStart = false
+        micBackAt = nil
         writer = nil
         audioWriterInput = nil
         videoWriterInput = nil

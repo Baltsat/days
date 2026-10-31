@@ -371,6 +371,8 @@ struct DaysVerdict {
 final class DaysIndex: ObservableObject {
     private var requeued = Set<String>()
     private var lastHistory: Data?
+    private var stallRestarts = 0
+    private var lastStallRestart = Date.distantPast
     private var probed = Set<String>()
     static let shared = DaysIndex()
 
@@ -464,11 +466,17 @@ final class DaysIndex: ObservableObject {
                 daysLog("index removed \(removed) empty recordings")
             }
         }
-        NotificationCenter.default.publisher(for: .daysRecorderStalled).sink { [weak model] _ in
-            guard let model, model.isRecording, model.isRecorderRecording else {
+        NotificationCenter.default.publisher(for: .daysRecorderStalled).sink { [weak self, weak model] _ in
+            guard let self, let model, model.isRecording, model.isRecorderRecording else {
                 return
             }
-            model.daysRestartRecorder(attachCamera: true)
+            guard self.stallRestarts < 3, Date().timeIntervalSince(self.lastStallRestart) > 45 else {
+                daysLog("recorder: stall restart skipped (\(self.stallRestarts) this take)")
+                return
+            }
+            self.stallRestarts += 1
+            self.lastStallRestart = Date()
+            model.daysRestartRecorder(attachCamera: false)
         }.store(in: &cancellables)
         model.$isRecording.removeDuplicates().sink { [weak self] value in
             self?.recordingChanged(value)
@@ -537,6 +545,7 @@ final class DaysIndex: ObservableObject {
             return
         }
         wasRecording = value
+        stallRestarts = 0
         DaysPace.setRecording(value)
         if !value {
             model?.daysAutoPreset()
@@ -1084,6 +1093,12 @@ final class DaysIndex: ObservableObject {
             }
             return (dir.appending(component: name), Int64(date.timeIntervalSince1970 * 1000))
         }
+    }
+
+    func localURL(startMs: Int64) -> URL? {
+        localRecordings()
+            .filter { abs($0.ms - startMs) < 90000 && $0.url.fileSize > 0 }
+            .min { abs($0.ms - startMs) < abs($1.ms - startMs) }?.url
     }
 
     private func localFile(for scene: DaysRawScene, in files: [(url: URL, ms: Int64)]) -> URL? {
