@@ -116,6 +116,10 @@ private actor GitHubEngine {
         wakes.continuation.yield()
     }
 
+    func has(tag: String) -> Bool {
+        jobs.contains { $0.tag == tag }
+    }
+
     func enqueue(tag: String, localPath: String, sidecar: Data) -> Bool {
         do {
             try sidecar.write(to: sidecarUrl(tag), options: .atomic)
@@ -542,6 +546,10 @@ final class GitHubArchive: Sendable {
         Task.detached {
             await engine.run()
         }
+    }
+
+    func has(tag: String) async -> Bool {
+        await engine.has(tag: tag)
     }
 
     func enqueue(tag: String, localPath: String, sidecar: Data) async -> Bool {

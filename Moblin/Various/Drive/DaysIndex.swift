@@ -374,6 +374,7 @@ final class DaysIndex: ObservableObject {
     private var stallRestarts = 0
     private var lastStallRestart = Date.distantPast
     private var probed = Set<String>()
+    private var sweptAt = Date.distantPast
     static let shared = DaysIndex()
 
     @Published private(set) var mac: DaysRawIndex?
@@ -679,6 +680,42 @@ final class DaysIndex: ObservableObject {
         }
         rebuild()
         requeueMissing()
+        sweepArchived()
+    }
+
+    /// user-req: a take whose upload finished but whose local file survived (crash between "done" and delete) must not keep eating phone space.
+    private func sweepArchived() {
+        guard !fixtures, Date().timeIntervalSince(sweptAt) > 600 else {
+            return
+        }
+        sweptAt = Date()
+        let files = localRecordings()
+        let done = phone.scenes.compactMap { scene -> (String, URL, Int64)? in
+            guard scene.endMs != nil, scene.session != phone.live?.session,
+                  let angle = scene.angles.first(where: { $0.angle == "phone" }), angle.driveId != nil, angle.bytes > 0,
+                  let url = localFile(for: scene, in: files)
+            else {
+                return nil
+            }
+            return (scene.session, url, angle.bytes)
+        }
+        guard !done.isEmpty else {
+            return
+        }
+        Task.detached(priority: .utility) {
+            for (session, url, bytes) in done {
+                guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                      (attributes[.size] as? NSNumber)?.int64Value == bytes,
+                      let modified = attributes[.modificationDate] as? Date,
+                      Date().timeIntervalSince(modified) > 3600,
+                      await !githubArchive.has(tag: session)
+                else {
+                    continue
+                }
+                try? FileManager.default.removeItem(at: url)
+                daysLog("index removed archived \(session) \(url.lastPathComponent) \(bytes)")
+            }
+        }
     }
 
     private func requeueMissing() {

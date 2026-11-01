@@ -3,7 +3,7 @@ import Foundation
 final class DaysPace: @unchecked Sendable {
     static let shared = DaysPace()
     static var chunkBytes: Int {
-        DaysGovernor.charging ? 8 << 20 : 1 << 20
+        DaysGovernor.charging ? 32 << 20 : 1 << 20
     }
 
     private let lock = NSLock()
@@ -12,6 +12,12 @@ final class DaysPace: @unchecked Sendable {
 
     static var live: Bool {
         shared.lock.withLock { shared.streaming || shared.recording }
+    }
+
+    /// user-req: recording on a charger and unmetered Wi-Fi uploads finished takes at full speed; dropped frames or heat drop back to paced chunks.
+    static var full: Bool {
+        let (streaming, recording) = shared.lock.withLock { (shared.streaming, shared.recording) }
+        return !(streaming || recording) || (!streaming && DaysGovernor.fullPower)
     }
 
     static var lanes: Int {

@@ -18,6 +18,7 @@ final class DaysGovernor: @unchecked Sendable {
     private var sent = 0
     private var tickAt = Date()
     private var stalls = 0
+    private var calmSince = Date()
 
     static var bytesPerSecond: Double {
         shared.lock.withLock { shared.rate }
@@ -31,6 +32,12 @@ final class DaysGovernor: @unchecked Sendable {
     /// user-req: on unmetered Wi-Fi and a charger, upload everything during a take; dropped frames or heat still back off.
     static var charging: Bool {
         shared.lock.withLock { shared.powered } && DaysNet.shared.unmeteredWifi
+    }
+
+    static var fullPower: Bool {
+        charging && thermalCalm && shared.lock.withLock {
+            shared.rate >= chargingStartRate && Date().timeIntervalSince(shared.calmSince) >= 0
+        }
     }
 
     static var lanes: Int {
@@ -110,6 +117,7 @@ final class DaysGovernor: @unchecked Sendable {
                 rate = 0
             } else if delta > 0 || thermal == .serious {
                 rate = max(rate / 2, Self.minRate)
+                calmSince = Date().addingTimeInterval(300)
             } else if charging {
                 rate = min(max(rate * 2, Self.startRate), Self.chargingMaxRate)
             } else {
@@ -123,7 +131,7 @@ final class DaysGovernor: @unchecked Sendable {
                 NotificationCenter.default.post(name: .daysRecorderStalled, object: nil)
             }
         }
-        daysLog("governor bps=\(Int(bps)) sent=\(sentRate) thermal=\(thermal.rawValue) dropped=\(delta) lanes=\(Self.lanes) charging=\(charging)")
+        daysLog("governor bps=\(Int(bps)) sent=\(sentRate) thermal=\(thermal.rawValue) dropped=\(delta) lanes=\(Self.lanes) charging=\(charging) full=\(DaysPace.full)")
         driveUploader.event(
             type: "upload",
             detail: "{\"limit\":\(Int(bps)),\"sent\":\(sentRate),\"dropped\":\(delta),\"thermal\":\(thermal.rawValue),\"charging\":\(charging)}"
