@@ -4,7 +4,7 @@ import QuartzCore
 import SoundAnalysis
 import Vision
 
-/// user-req: score every take on the fly (faces, people, speech, sharpness, motion, beauty) so later curation can rank
+/// user-req: score every take on the fly, one record per minute (faces, people, speech, sharpness, motion, beauty) so later curation can rank
 /// what matters; never block or heat up the recorder.
 final class DaysScorer: NSObject, @unchecked Sendable {
     static let shared = DaysScorer()
@@ -38,6 +38,9 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         var luma: Float = 0
         var motion: Float = 0
         var speech = 0.0
+        var faceHits = 0
+        var speechHits = 0
+        var speechWindows = 0
         var rms: Float = -120
         var aesthetics: Float?
         var utility: Bool?
@@ -59,7 +62,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     func offerVideo(_ sampleBuffer: CMSampleBuffer) {
         let now = CACurrentMediaTime()
         let take: Bool = lock.withLock {
-            guard now - lastVideo >= 1 else {
+            guard now - lastVideo >= 5 else {
                 return false
             }
             lastVideo = now
@@ -136,7 +139,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         let humans = VNDetectHumanRectanglesRequest()
         var requests: [VNRequest] = [faces, humans]
         var aesthetics: VNRequest?
-        if #available(iOS 18.0, *), now - lastAesthetics >= 10 {
+        if #available(iOS 18.0, *), now - lastAesthetics >= 60 {
             let request = VNCalculateImageAestheticsScoresRequest()
             aesthetics = request
             lastAesthetics = now
@@ -145,6 +148,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         minute.vision += CACurrentMediaTime() - t
         let faceBoxes = faces.results ?? []
         bucket.faces = max(bucket.faces, faceBoxes.count)
+        bucket.faceHits += faceBoxes.isEmpty ? 0 : 1
         bucket.face = max(bucket.face, faceBoxes.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
         bucket.human = max(bucket.human, (humans.results ?? []).map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
         if let aesthetics {
@@ -202,11 +206,13 @@ final class DaysScorer: NSObject, @unchecked Sendable {
 
     private func flush(force: Bool) {
         let now = CACurrentMediaTime()
-        if bucket.frames > 0, force || now - bucket.start >= 10 {
+        if bucket.frames > 0, force || now - bucket.start >= 60 {
             let sharp = bucket.sharp.isEmpty ? -1 : bucket.sharp.sorted()[bucket.sharp.count / 2]
-            var detail = String(format: "{\"faces\":%d,\"face\":%.4f,\"human\":%.4f,\"speech\":%.2f,\"rms\":%.0f,\"sharp\":%.1f,\"luma\":%.0f,\"motion\":%.1f",
+            var detail = String(format: "{\"faces\":%d,\"face\":%.4f,\"human\":%.4f,\"speech\":%.2f,\"rms\":%.0f,\"sharp\":%.1f,\"luma\":%.0f,\"motion\":%.1f,\"face_share\":%.2f,\"speech_share\":%.2f",
                                 bucket.faces, bucket.face, bucket.human, bucket.speech, bucket.rms, sharp,
-                                bucket.luma / Float(bucket.frames), bucket.motion)
+                                bucket.luma / Float(bucket.frames), bucket.motion,
+                                Float(bucket.faceHits) / Float(bucket.frames),
+                                Float(bucket.speechHits) / Float(max(bucket.speechWindows, 1)))
             if let aesthetics = bucket.aesthetics {
                 detail += String(format: ",\"aesthetics\":%.2f,\"utility\":%@", aesthetics, bucket.utility == true ? "true" : "false")
             }
@@ -307,6 +313,8 @@ extension DaysScorer: SNResultsObserving {
         let confidence = speech.confidence
         queue.async {
             self.bucket.speech = max(self.bucket.speech, confidence)
+            self.bucket.speechWindows += 1
+            self.bucket.speechHits += confidence > 0.5 ? 1 : 0
         }
     }
 }
