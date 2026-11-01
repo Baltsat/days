@@ -139,8 +139,8 @@ extension Model {
         storeSettings()
     }
 
-    /// user-req: Auto aims for the best picture; it drops below 4K only when the phone is critically hot or storage runs
-    /// low. Decided before each take, never mid-take.
+    /// user-req: Auto starts every take at 4K when cool and storage allows; heat steps it down mid-take
+    /// (daysThermalStep) before frames drop or iOS kills us.
     func daysAutoPreset() {
         guard !isRecording else {
             return
@@ -158,7 +158,7 @@ extension Model {
             } else if daysOldChip, heat == .serious {
                 target = .allDay
                 reason = "hot"
-            } else if heat == .serious || free < 50_000_000_000 || daysOldChip {
+            } else if heat == .serious || free < 50_000_000_000 {
                 target = .smooth
                 reason = heat == .serious ? "hot" : free < 50_000_000_000 ? "low storage" : nil
             } else if daysCameraHas4K() {
@@ -203,12 +203,47 @@ extension Model {
         }
         youTubeThermalChanged(state)
         daysAutoPreset()
+        daysThermalStep(state)
+    }
+
+    /// user-req: 4K whenever the phone can hold it; when it gets hot mid-take, step down (new file, ~1 s cut) instead of
+    /// dropping frames or crashing. Steps only go down within a take, at most one per 2 min.
+    private func daysThermalStep(_ state: ProcessInfo.ThermalState) {
+        guard isRecording, !isLive, DaysPreset.current == .auto, state.rawValue >= ProcessInfo.ThermalState.serious.rawValue,
+              Date().timeIntervalSince(daysThermalStepAt) > 120, let applied = DaysQuality.shared.applied
+        else {
+            return
+        }
+        let target: DaysPreset
+        switch applied {
+        case .max, .smooth:
+            target = .allDay
+        default:
+            return
+        }
+        daysThermalStepAt = Date()
+        DaysQuality.shared.applied = target
+        DaysQuality.shared.reason = "hot"
+        daysLog("quality step \(applied.short) -> \(target.short) mid-take thermal=\(state.rawValue)")
+        daysApplyPreset(target, reload: false)
+        if applied.values.resolution == target.values.resolution {
+            setStreamFps()
+            return
+        }
+        stopRecorderIfNeeded(forceStop: true)
+        setStreamResolution()
+        setStreamFps()
+        setStreamBitrate(stream: stream)
+        startDriveSessionIfNeeded()
+        daysRestartRecorder(attachCamera: true)
     }
 }
 
+@MainActor private var daysThermalStepAt = Date.distantPast
+
 @MainActor private var daysThermalReduced = false
 
-/// user-req: never lag or crash mid-take; A12/A13 phones (XS, XR, 11) overheat and drop frames at 4K, so Auto tops out at 1080p60.
+/// user-req: A12/A13 phones (XS, XR, 11) heat up fast at 4K; already hot at Cut, they start the next take at 1080p30.
 private let daysOldChip: Bool = {
     var info = utsname()
     uname(&info)

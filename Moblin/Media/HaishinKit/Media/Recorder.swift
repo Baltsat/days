@@ -150,6 +150,7 @@ final class Recorder: NSObject, @unchecked Sendable {
         guard isRecording else {
             return
         }
+        DaysScorer.shared.offerAudio(sampleBuffer)
         queue.async {
             self.lastAudioAt = presentationTimeStamp
             if self.silentStart {
@@ -174,6 +175,7 @@ final class Recorder: NSObject, @unchecked Sendable {
         guard isRecording else {
             return
         }
+        DaysScorer.shared.offerVideo(sampleBuffer)
         queue.async {
             self.appendVideoInternal(sampleBuffer)
         }
@@ -618,6 +620,7 @@ final class Recorder: NSObject, @unchecked Sendable {
 
     private func reset() {
         daysRecorderWriting = false
+        DaysScorer.shared.reset()
         daysRecorderInputs = "video=\(videoWriterInput != nil) audio=\(audioWriterInput != nil)"
         firstVideoAt = .invalid
         lastAudioAt = .invalid

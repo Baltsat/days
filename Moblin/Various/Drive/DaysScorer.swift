@@ -1,0 +1,312 @@
+import AVFoundation
+import CoreMedia
+import QuartzCore
+import SoundAnalysis
+import Vision
+
+/// user-req: score every take on the fly (faces, people, speech, sharpness, motion, beauty) so later curation can rank
+/// what matters; never block or heat up the recorder.
+final class DaysScorer: NSObject, @unchecked Sendable {
+    static let shared = DaysScorer()
+    private static let grid = 48
+
+    private let queue = DispatchQueue(label: "days.scorer", qos: .utility)
+    private let lock = NSLock()
+    private var busy = false
+    private var lastVideo = 0.0
+    private var audioBacklog = 0
+    private var skipped = 0
+    private var checkedAt = 0.0
+    private var audioEnabled = false
+
+    private var analyzer: SNAudioStreamAnalyzer?
+    private var analyzerFormat: AVAudioFormat?
+    private var converter: AVAudioConverter?
+    private var audioFrames: AVAudioFramePosition = 0
+    private var previous: [Float] = []
+    private var bucket = Bucket()
+    private var minute = Cost()
+    private var lastAesthetics = 0.0
+
+    private struct Bucket {
+        var start = 0.0
+        var frames = 0
+        var faces = 0
+        var face: Float = 0
+        var human: Float = 0
+        var sharp: [Float] = []
+        var luma: Float = 0
+        var motion: Float = 0
+        var speech = 0.0
+        var rms: Float = -120
+        var aesthetics: Float?
+        var utility: Bool?
+    }
+
+    private struct Cost {
+        var start = 0.0
+        var vision = 0.0
+        var pixels = 0.0
+        var aesthetics = 0.0
+        var audio = 0.0
+        var frames = 0
+    }
+
+    static var enabled: Bool {
+        !UserDefaults.standard.bool(forKey: "daysScorerOff") && DaysGovernor.thermalCalm
+    }
+
+    func offerVideo(_ sampleBuffer: CMSampleBuffer) {
+        let now = CACurrentMediaTime()
+        let take: Bool = lock.withLock {
+            guard now - lastVideo >= 1 else {
+                return false
+            }
+            lastVideo = now
+            guard !busy else {
+                skipped += 1
+                return false
+            }
+            busy = true
+            return true
+        }
+        guard take else {
+            return
+        }
+        guard let image = sampleBuffer.imageBuffer, Self.enabled else {
+            lock.withLock { busy = false }
+            return
+        }
+        queue.async {
+            self.scoreFrame(image, now: now)
+            self.lock.withLock { self.busy = false }
+        }
+    }
+
+    func offerAudio(_ sampleBuffer: CMSampleBuffer) {
+        let now = CACurrentMediaTime()
+        let enabled: Bool = lock.withLock {
+            if now - checkedAt >= 1 {
+                checkedAt = now
+                audioEnabled = Self.enabled
+            }
+            return audioEnabled
+        }
+        guard enabled else {
+            return
+        }
+        let accept: Bool = lock.withLock {
+            guard audioBacklog < 8 else {
+                skipped += 1
+                return false
+            }
+            audioBacklog += 1
+            return true
+        }
+        guard accept else {
+            return
+        }
+        queue.async {
+            if let pcm = self.pcm(sampleBuffer) {
+                self.analyze(pcm)
+            }
+            self.lock.withLock { self.audioBacklog -= 1 }
+        }
+    }
+
+    func reset() {
+        queue.async {
+            self.flush(force: true)
+            self.analyzer = nil
+            self.analyzerFormat = nil
+            self.previous = []
+            self.bucket = Bucket()
+        }
+    }
+
+    private func scoreFrame(_ image: CVPixelBuffer, now: Double) {
+        if bucket.start == 0 {
+            bucket.start = now
+        }
+        if minute.start == 0 {
+            minute.start = now
+        }
+        var t = CACurrentMediaTime()
+        let faces = VNDetectFaceRectanglesRequest()
+        let humans = VNDetectHumanRectanglesRequest()
+        var requests: [VNRequest] = [faces, humans]
+        var aesthetics: VNRequest?
+        if #available(iOS 18.0, *), now - lastAesthetics >= 10 {
+            let request = VNCalculateImageAestheticsScoresRequest()
+            aesthetics = request
+            lastAesthetics = now
+        }
+        try? VNImageRequestHandler(cvPixelBuffer: image, options: [:]).perform(requests)
+        minute.vision += CACurrentMediaTime() - t
+        let faceBoxes = faces.results ?? []
+        bucket.faces = max(bucket.faces, faceBoxes.count)
+        bucket.face = max(bucket.face, faceBoxes.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
+        bucket.human = max(bucket.human, (humans.results ?? []).map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
+        if let aesthetics {
+            t = CACurrentMediaTime()
+            requests = [aesthetics]
+            try? VNImageRequestHandler(cvPixelBuffer: image, options: [:]).perform(requests)
+            minute.aesthetics += CACurrentMediaTime() - t
+            if #available(iOS 18.0, *), let result = (aesthetics as? VNCalculateImageAestheticsScoresRequest)?.results?.first {
+                bucket.aesthetics = result.overallScore
+                bucket.utility = result.isUtility
+            }
+        }
+        t = CACurrentMediaTime()
+        if let (luma, sharp, samples) = Self.pixels(image) {
+            bucket.luma += luma
+            bucket.sharp.append(sharp)
+            if previous.count == samples.count {
+                var diff: Float = 0
+                for i in samples.indices {
+                    diff += abs(samples[i] - previous[i])
+                }
+                bucket.motion = max(bucket.motion, diff / Float(samples.count))
+            }
+            previous = samples
+        }
+        minute.pixels += CACurrentMediaTime() - t
+        bucket.frames += 1
+        minute.frames += 1
+        flush(force: false)
+    }
+
+    private func analyze(_ pcm: AVAudioPCMBuffer) {
+        let t = CACurrentMediaTime()
+        if analyzerFormat != pcm.format {
+            analyzer = SNAudioStreamAnalyzer(format: pcm.format)
+            analyzerFormat = pcm.format
+            audioFrames = 0
+            if let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) {
+                request.windowDuration = CMTime(seconds: 1.5, preferredTimescale: 48000)
+                try? analyzer?.add(request, withObserver: self)
+            }
+        }
+        if let data = pcm.floatChannelData?[0] {
+            var sum: Float = 0
+            for i in 0 ..< Int(pcm.frameLength) {
+                sum += data[i] * data[i]
+            }
+            let rms = 10 * log10(max(sum / Float(max(pcm.frameLength, 1)), 1e-12))
+            bucket.rms = max(bucket.rms, rms)
+        }
+        analyzer?.analyze(pcm, atAudioFramePosition: audioFrames)
+        audioFrames += AVAudioFramePosition(pcm.frameLength)
+        minute.audio += CACurrentMediaTime() - t
+    }
+
+    private func flush(force: Bool) {
+        let now = CACurrentMediaTime()
+        if bucket.frames > 0, force || now - bucket.start >= 10 {
+            let sharp = bucket.sharp.isEmpty ? -1 : bucket.sharp.sorted()[bucket.sharp.count / 2]
+            var detail = String(format: "{\"faces\":%d,\"face\":%.4f,\"human\":%.4f,\"speech\":%.2f,\"rms\":%.0f,\"sharp\":%.1f,\"luma\":%.0f,\"motion\":%.1f",
+                                bucket.faces, bucket.face, bucket.human, bucket.speech, bucket.rms, sharp,
+                                bucket.luma / Float(bucket.frames), bucket.motion)
+            if let aesthetics = bucket.aesthetics {
+                detail += String(format: ",\"aesthetics\":%.2f,\"utility\":%@", aesthetics, bucket.utility == true ? "true" : "false")
+            }
+            driveUploader.event(type: "score", detail: detail + "}")
+            bucket = Bucket(start: now)
+        }
+        if minute.frames > 0, now - minute.start >= 60 {
+            let n = Double(minute.frames)
+            let skipped = lock.withLock {
+                let value = self.skipped
+                self.skipped = 0
+                return value
+            }
+            daysLog(String(format: "scorer frames=%d vision=%.0fms pixels=%.1fms aesthetics=%.0fms/min audio=%.0fms/min skipped=%d",
+                           minute.frames, minute.vision / n * 1000, minute.pixels / n * 1000,
+                           minute.aesthetics * 1000, minute.audio * 1000, skipped))
+            minute = Cost(start: now)
+        }
+    }
+
+    private static func pixels(_ image: CVPixelBuffer) -> (Float, Float, [Float])? {
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        let format = CVPixelBufferGetPixelFormatType(image)
+        let planar = CVPixelBufferIsPlanar(image)
+        guard let base = planar ? CVPixelBufferGetBaseAddressOfPlane(image, 0) : CVPixelBufferGetBaseAddress(image) else {
+            return nil
+        }
+        let width = planar ? CVPixelBufferGetWidthOfPlane(image, 0) : CVPixelBufferGetWidth(image)
+        let height = planar ? CVPixelBufferGetHeightOfPlane(image, 0) : CVPixelBufferGetHeight(image)
+        let stride = planar ? CVPixelBufferGetBytesPerRowOfPlane(image, 0) : CVPixelBufferGetBytesPerRow(image)
+        let bytes = base.assumingMemoryBound(to: UInt8.self)
+        let step = format == kCVPixelFormatType_32BGRA ? 4 : 1
+        let channel = format == kCVPixelFormatType_32BGRA ? 1 : 0
+        guard width > grid + 2, height > grid + 2, step == 4 || planar else {
+            return nil
+        }
+        func value(_ x: Int, _ y: Int) -> Float {
+            Float(bytes[y * stride + x * step + channel])
+        }
+        var samples: [Float] = []
+        samples.reserveCapacity(grid * grid)
+        var sum: Float = 0
+        var laplacian: Float = 0
+        for gy in 0 ..< grid {
+            let y = 1 + gy * (height - 2) / grid
+            for gx in 0 ..< grid {
+                let x = 1 + gx * (width - 2) / grid
+                let center = value(x, y)
+                let edge = 4 * center - value(x - 1, y) - value(x + 1, y) - value(x, y - 1) - value(x, y + 1)
+                laplacian += edge * edge
+                sum += center
+                samples.append(center)
+            }
+        }
+        let count = Float(grid * grid)
+        return (sum / count, laplacian / count, samples)
+    }
+
+    private func pcm(_ sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
+        guard let description = sampleBuffer.formatDescription,
+              var asbd = description.audioStreamBasicDescription,
+              asbd.mFormatID == kAudioFormatLinearPCM,
+              let format = AVAudioFormat(streamDescription: &asbd)
+        else {
+            return nil
+        }
+        let frames = AVAudioFrameCount(sampleBuffer.numSamples)
+        guard frames > 0, let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else {
+            return nil
+        }
+        source.frameLength = frames
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sampleBuffer, at: 0, frameCount: Int32(frames),
+                                                           into: source.mutableAudioBufferList) == noErr
+        else {
+            return nil
+        }
+        guard format.commonFormat != .pcmFormatFloat32 || format.channelCount != 1 else {
+            return source
+        }
+        if converter?.inputFormat != format {
+            converter = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1)
+                .flatMap { AVAudioConverter(from: format, to: $0) }
+        }
+        guard let converter, let out = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: frames) else {
+            return nil
+        }
+        try? converter.convert(to: out, from: source)
+        return out
+    }
+}
+
+extension DaysScorer: SNResultsObserving {
+    func request(_: SNRequest, didProduce result: SNResult) {
+        guard let result = result as? SNClassificationResult, let speech = result.classification(forIdentifier: "speech") else {
+            return
+        }
+        let confidence = speech.confidence
+        queue.async {
+            self.bucket.speech = max(self.bucket.speech, confidence)
+        }
+    }
+}

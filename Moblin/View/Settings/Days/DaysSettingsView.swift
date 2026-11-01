@@ -156,6 +156,7 @@ private struct DaysRecordingSection: View {
     @AppStorage(DaysPrefs.torchDefault) private var torchDefault = false
     @AppStorage(DaysPrefs.dimDelay) private var dimDelay = 15
     @AppStorage(DaysPrefs.autoStart) private var autoStart = false
+    @AppStorage("daysScorerOff") private var scorerOff = false
 
     private var locked: Bool {
         model.isLive || model.isRecording
@@ -224,13 +225,16 @@ private struct DaysRecordingSection: View {
             Toggle(isOn: $autoStart) {
                 Label("Start recording on launch", systemImage: "record.circle")
             }
+            Toggle(isOn: Binding(get: { !scorerOff }, set: { scorerOff = !$0 })) {
+                Label("Score moments while recording", systemImage: "sparkles")
+            }
         } header: {
             Text("Recording")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(effectiveLine)
                 if preset == .auto {
-                    Text("Auto records 4K30 when there is room and the phone is not overheating; it steps down only when storage is low or the phone is very hot. Decided before each take.")
+                    Text("Auto records 4K30 when there is room and the phone is cool. If it gets hot mid-take, it switches to 1080p30 (a new file, about a second cut) instead of dropping frames.")
                 } else if preset == .max {
                     Text("4K30 HEVC at constant quality: still scenes take little space, motion up to about 10 GB per hour.")
                 }
