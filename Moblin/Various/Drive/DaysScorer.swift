@@ -24,6 +24,9 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var converter: AVAudioConverter?
     private var audioFrames: AVAudioFramePosition = 0
     private var previous: [Float] = []
+    private var reference: [Float] = []
+    private var noise: Float = 0
+    private var lastVision = 0.0
     private var bucket = Bucket()
     private var minute = Cost()
     private var lastAesthetics = 0.0
@@ -39,6 +42,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         var motion: Float = 0
         var speech = 0.0
         var faceHits = 0
+        var visions = 0
+        var changes = 0
         var speechHits = 0
         var speechWindows = 0
         var rms: Float = -120
@@ -53,6 +58,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         var aesthetics = 0.0
         var audio = 0.0
         var frames = 0
+        var visions = 0
     }
 
     static var enabled: Bool {
@@ -62,7 +68,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     func offerVideo(_ sampleBuffer: CMSampleBuffer) {
         let now = CACurrentMediaTime()
         let take: Bool = lock.withLock {
-            guard now - lastVideo >= 5 else {
+            guard now - lastVideo >= 1 else {
                 return false
             }
             lastVideo = now
@@ -123,6 +129,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             self.analyzer = nil
             self.analyzerFormat = nil
             self.previous = []
+            self.reference = []
+            self.lastVision = 0
             self.bucket = Bucket()
         }
     }
@@ -135,17 +143,47 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             minute.start = now
         }
         var t = CACurrentMediaTime()
+        var changed = reference.isEmpty
+        if let (luma, sharp, samples) = Self.pixels(image) {
+            bucket.luma += luma
+            bucket.sharp.append(sharp)
+            if previous.count == samples.count {
+                let step = Self.diff(samples, previous)
+                bucket.motion = max(bucket.motion, step)
+                let fromReference = Self.diff(samples, reference)
+                if fromReference > max(6, noise * 3) {
+                    changed = true
+                    bucket.changes += 1
+                } else {
+                    noise = noise * 0.9 + step * 0.1
+                }
+            }
+            previous = samples
+            if changed {
+                reference = samples
+            }
+        }
+        minute.pixels += CACurrentMediaTime() - t
+        bucket.frames += 1
+        minute.frames += 1
+        guard changed && now - lastVision >= 2 || now - lastVision >= 15 else {
+            flush(force: false)
+            return
+        }
+        lastVision = now
+        t = CACurrentMediaTime()
         let faces = VNDetectFaceRectanglesRequest()
         let humans = VNDetectHumanRectanglesRequest()
         var requests: [VNRequest] = [faces, humans]
         var aesthetics: VNRequest?
         if #available(iOS 18.0, *), now - lastAesthetics >= 60 {
-            let request = VNCalculateImageAestheticsScoresRequest()
-            aesthetics = request
+            aesthetics = VNCalculateImageAestheticsScoresRequest()
             lastAesthetics = now
         }
         try? VNImageRequestHandler(cvPixelBuffer: image, options: [:]).perform(requests)
         minute.vision += CACurrentMediaTime() - t
+        minute.visions += 1
+        bucket.visions += 1
         let faceBoxes = faces.results ?? []
         bucket.faces = max(bucket.faces, faceBoxes.count)
         bucket.faceHits += faceBoxes.isEmpty ? 0 : 1
@@ -161,23 +199,18 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                 bucket.utility = result.isUtility
             }
         }
-        t = CACurrentMediaTime()
-        if let (luma, sharp, samples) = Self.pixels(image) {
-            bucket.luma += luma
-            bucket.sharp.append(sharp)
-            if previous.count == samples.count {
-                var diff: Float = 0
-                for i in samples.indices {
-                    diff += abs(samples[i] - previous[i])
-                }
-                bucket.motion = max(bucket.motion, diff / Float(samples.count))
-            }
-            previous = samples
-        }
-        minute.pixels += CACurrentMediaTime() - t
-        bucket.frames += 1
-        minute.frames += 1
         flush(force: false)
+    }
+
+    private static func diff(_ a: [Float], _ b: [Float]) -> Float {
+        guard a.count == b.count, !a.isEmpty else {
+            return 0
+        }
+        var sum: Float = 0
+        for i in a.indices {
+            sum += abs(a[i] - b[i])
+        }
+        return sum / Float(a.count)
     }
 
     private func analyze(_ pcm: AVAudioPCMBuffer) {
@@ -208,11 +241,11 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         let now = CACurrentMediaTime()
         if bucket.frames > 0, force || now - bucket.start >= 60 {
             let sharp = bucket.sharp.isEmpty ? -1 : bucket.sharp.sorted()[bucket.sharp.count / 2]
-            var detail = String(format: "{\"faces\":%d,\"face\":%.4f,\"human\":%.4f,\"speech\":%.2f,\"rms\":%.0f,\"sharp\":%.1f,\"luma\":%.0f,\"motion\":%.1f,\"face_share\":%.2f,\"speech_share\":%.2f",
+            var detail = String(format: "{\"faces\":%d,\"face\":%.4f,\"human\":%.4f,\"speech\":%.2f,\"rms\":%.0f,\"sharp\":%.1f,\"luma\":%.0f,\"motion\":%.1f,\"face_share\":%.2f,\"speech_share\":%.2f,\"changes\":%d",
                                 bucket.faces, bucket.face, bucket.human, bucket.speech, bucket.rms, sharp,
                                 bucket.luma / Float(bucket.frames), bucket.motion,
-                                Float(bucket.faceHits) / Float(bucket.frames),
-                                Float(bucket.speechHits) / Float(max(bucket.speechWindows, 1)))
+                                Float(bucket.faceHits) / Float(max(bucket.visions, 1)),
+                                Float(bucket.speechHits) / Float(max(bucket.speechWindows, 1)), bucket.changes)
             if let aesthetics = bucket.aesthetics {
                 detail += String(format: ",\"aesthetics\":%.2f,\"utility\":%@", aesthetics, bucket.utility == true ? "true" : "false")
             }
@@ -226,8 +259,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                 self.skipped = 0
                 return value
             }
-            daysLog(String(format: "scorer frames=%d vision=%.0fms pixels=%.1fms aesthetics=%.0fms/min audio=%.0fms/min skipped=%d",
-                           minute.frames, minute.vision / n * 1000, minute.pixels / n * 1000,
+            daysLog(String(format: "scorer frames=%d visions=%d vision=%.0fms pixels=%.1fms aesthetics=%.0fms/min audio=%.0fms/min skipped=%d",
+                           minute.frames, minute.visions, minute.vision / Double(max(minute.visions, 1)) * 1000, minute.pixels / n * 1000,
                            minute.aesthetics * 1000, minute.audio * 1000, skipped))
             minute = Cost(start: now)
         }
