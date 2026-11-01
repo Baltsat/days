@@ -44,6 +44,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         var faceHits = 0
         var visions = 0
         var changes = 0
+        var hot = false
         var speechHits = 0
         var speechWindows = 0
         var rms: Float = -120
@@ -62,7 +63,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     }
 
     static var enabled: Bool {
-        !UserDefaults.standard.bool(forKey: "daysScorerOff") && DaysGovernor.thermalCalm
+        !UserDefaults.standard.bool(forKey: "daysScorerOff") && ProcessInfo.processInfo.thermalState != .critical
     }
 
     func offerVideo(_ sampleBuffer: CMSampleBuffer) {
@@ -101,7 +102,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             }
             return audioEnabled
         }
-        guard enabled else {
+        guard enabled, now.truncatingRemainder(dividingBy: 10) < 2 else {
             return
         }
         let accept: Bool = lock.withLock {
@@ -166,7 +167,10 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         minute.pixels += CACurrentMediaTime() - t
         bucket.frames += 1
         minute.frames += 1
-        guard changed && now - lastVision >= 2 || now - lastVision >= 15 else {
+        if !DaysGovernor.thermalCalm {
+            bucket.hot = true
+        }
+        guard DaysGovernor.thermalCalm, changed && now - lastVision >= 2 || now - lastVision >= 15 else {
             flush(force: false)
             return
         }
@@ -232,7 +236,9 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             let rms = 10 * log10(max(sum / Float(max(pcm.frameLength, 1)), 1e-12))
             bucket.rms = max(bucket.rms, rms)
         }
-        analyzer?.analyze(pcm, atAudioFramePosition: audioFrames)
+        if DaysGovernor.thermalCalm {
+            analyzer?.analyze(pcm, atAudioFramePosition: audioFrames)
+        }
         audioFrames += AVAudioFramePosition(pcm.frameLength)
         minute.audio += CACurrentMediaTime() - t
     }
@@ -241,11 +247,12 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         let now = CACurrentMediaTime()
         if bucket.frames > 0, force || now - bucket.start >= 60 {
             let sharp = bucket.sharp.isEmpty ? -1 : bucket.sharp.sorted()[bucket.sharp.count / 2]
-            var detail = String(format: "{\"faces\":%d,\"face\":%.4f,\"human\":%.4f,\"speech\":%.2f,\"rms\":%.0f,\"sharp\":%.1f,\"luma\":%.0f,\"motion\":%.1f,\"face_share\":%.2f,\"speech_share\":%.2f,\"changes\":%d",
+            var detail = String(format: "{\"faces\":%d,\"face\":%.4f,\"human\":%.4f,\"speech\":%.2f,\"rms\":%.0f,\"sharp\":%.1f,\"luma\":%.0f,\"motion\":%.1f,\"face_share\":%.2f,\"speech_share\":%.2f,\"changes\":%d,\"hot\":%@",
                                 bucket.faces, bucket.face, bucket.human, bucket.speech, bucket.rms, sharp,
                                 bucket.luma / Float(bucket.frames), bucket.motion,
                                 Float(bucket.faceHits) / Float(max(bucket.visions, 1)),
-                                Float(bucket.speechHits) / Float(max(bucket.speechWindows, 1)), bucket.changes)
+                                Float(bucket.speechHits) / Float(max(bucket.speechWindows, 1)), bucket.changes,
+                                bucket.hot ? "true" : "false")
             if let aesthetics = bucket.aesthetics {
                 detail += String(format: ",\"aesthetics\":%.2f,\"utility\":%@", aesthetics, bucket.utility == true ? "true" : "false")
             }

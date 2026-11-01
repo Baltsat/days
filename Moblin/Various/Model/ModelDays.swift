@@ -155,9 +155,9 @@ extension Model {
             if heat == .critical || free < 20_000_000_000 {
                 target = .allDay
                 reason = heat == .critical ? "hot" : "low storage"
-            } else if daysOldChip, heat == .serious {
+            } else if daysOldChip, heat == .serious || heat == .fair {
                 target = .allDay
-                reason = "hot"
+                reason = heat == .fair ? "warm" : "hot"
             } else if heat == .serious || free < 50_000_000_000 {
                 target = .smooth
                 reason = heat == .serious ? "hot" : free < 50_000_000_000 ? "low storage" : nil
