@@ -14,6 +14,10 @@ final class DaysPace: @unchecked Sendable {
         shared.lock.withLock { shared.streaming || shared.recording }
     }
 
+    static var isRecording: Bool {
+        shared.lock.withLock { shared.recording }
+    }
+
     static var lanes: Int {
         DaysGovernor.lanes
     }

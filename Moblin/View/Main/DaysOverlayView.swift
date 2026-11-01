@@ -295,6 +295,17 @@ private struct DaysLockBadge: View {
     }
 }
 
+private struct DaysFaceButton: View {
+    let model: Model
+    @AppStorage(DaysFace.key) private var on = false
+
+    var body: some View {
+        DaysRoundButton(systemName: on ? "person.crop.square.fill" : "person.crop.square", tint: on ? .yellow : .white) {
+            model.daysSetFace(!on)
+        }
+    }
+}
+
 private struct DaysRecordButton: View {
     let isRecording: Bool
     let onStart: () -> Void
@@ -494,6 +505,9 @@ struct DaysOverlayView: View {
                 model.setStealthMode(on: true)
             }
             DaysFlipButton(model: model)
+            if DaysFace.supported {
+                DaysFaceButton(model: model)
+            }
             DaysScreenButton()
             DaysTorchButton(model: model, overlay: model.streamOverlay)
             DaysRoundButton(systemName: "doc.plaintext", tint: prompter.shown ? .yellow : .white) {

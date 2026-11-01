@@ -527,6 +527,9 @@ extension Model {
         getBuiltinCameraDevicesInScene(scene: scene,
                                        devices: &devices.devices,
                                        addedSceneIds: &addedSceneIds)
+        if let face = daysFaceDevice(sceneDevice: sceneDevice), !devices.devices.contains(where: { $0.id == face.id }) {
+            devices.devices.append(face)
+        }
         return devices
     }
 

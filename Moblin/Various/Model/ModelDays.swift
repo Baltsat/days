@@ -148,6 +148,9 @@ extension Model {
         let chosen = DaysPreset.current
         var target = chosen
         var reason: String?
+        if statusOther.thermalState.rawValue <= ProcessInfo.ThermalState.fair.rawValue {
+            daysFaceCooling = false
+        }
         if chosen == .auto {
             let heat = statusOther.thermalState
             let free = (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
@@ -161,6 +164,9 @@ extension Model {
             } else if heat == .serious || free < 50_000_000_000 {
                 target = .smooth
                 reason = heat == .serious ? "hot" : free < 50_000_000_000 ? "low storage" : nil
+            } else if daysFaceOn {
+                target = .allDay
+                reason = "face camera"
             } else if daysCameraHas4K() {
                 target = .max
             } else {
@@ -212,6 +218,14 @@ extension Model {
         guard isRecording, !isLive, DaysPreset.current == .auto, state.rawValue >= ProcessInfo.ThermalState.serious.rawValue,
               Date().timeIntervalSince(daysThermalStepAt) > 120, let applied = DaysQuality.shared.applied
         else {
+            return
+        }
+        if daysFaceOn {
+            daysThermalStepAt = Date()
+            daysFaceCooling = true
+            daysLog("face camera off mid-take thermal=\(state.rawValue)")
+            driveUploader.event(type: "face", detail: "{\"on\":false,\"thermal\":\(state.rawValue)}")
+            attachCamera()
             return
         }
         let target: DaysPreset
@@ -511,6 +525,7 @@ extension AVCaptureDevice {
 }
 
 @MainActor var daysClipActive = false
+@MainActor private var daysFaceCooling = false
 @MainActor private var daysClipAt = Date.distantPast
 
 extension Model {
@@ -547,5 +562,30 @@ extension Model {
             DaysQuality.shared.applied = nil
             self.daysAutoPreset()
         }
+    }
+}
+
+extension Model {
+    /// user-req: face mode records the front camera as its own file; off during 4K clips and once heat forces it off.
+    var daysFaceOn: Bool {
+        DaysFace.wanted && !daysClipActive && !daysFaceCooling
+    }
+
+    func daysFaceDevice(sceneDevice: AVCaptureDevice?) -> CaptureDevice? {
+        guard daysFaceOn, sceneDevice?.position == .back, let front = preferredCamera(position: .front) else {
+            return nil
+        }
+        return makeCaptureDevice(device: front)
+    }
+
+    func daysSetFace(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: DaysFace.key)
+        daysFaceCooling = false
+        daysLog("face camera \(on)")
+        if !isRecording {
+            DaysQuality.shared.applied = nil
+            daysAutoPreset()
+        }
+        attachCamera()
     }
 }

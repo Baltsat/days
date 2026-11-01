@@ -394,14 +394,34 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         if params.attachPhotoShoot {
             photoShootDevice = params.devices.getSceneDevice() ?? params.devices.devices.first
         }
-        for device in params.devices.devices {
+        var list = params.devices.devices
+        let multiCam = list.count > 1
+        if multiCam, !list.allSatisfy({ hasMultiCamFormat($0.device, daysFaceSize($0, params)) }) {
+            daysLog("face camera skipped: no multi-cam format at \(Int(captureSize.width))x\(Int(captureSize.height))@\(Int(fps))")
+            list = list.filter { daysFaceSize($0, params) == nil }
+        }
+        for device in list {
             setDeviceFormat(
                 device: device.device,
                 fps: fps,
-                preferAutoFrameRate: preferAutoFps,
-                colorSpace: colorSpace
+                preferAutoFrameRate: preferAutoFps && !multiCam,
+                colorSpace: colorSpace,
+                size: daysFaceSize(device, params),
+                multiCam: list.count > 1
             )
             try attachDevice(device, session, device.id == photoShootDevice?.id)
+        }
+        if list.count > 1 {
+            daysLog("multi-cam hardwareCost=\(String(format: "%.2f", session.hardwareCost)) pressure=\(String(format: "%.2f", session.systemPressureCost))")
+            if session.hardwareCost > 1 {
+                daysLog("face camera skipped: hardwareCost over 1")
+                for device in devices where device.device.device.position == .front {
+                    removeConnection(session, device.connection)
+                    removeInput(session, device.input)
+                    removeOutput(session, device.output)
+                }
+                devices.removeAll { $0.device.device.position == .front }
+            }
         }
         device = params.devices.getSceneDevice()?.device
         for device in devices {
@@ -561,11 +581,12 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         height: Int32,
         fps: Float64,
         preferAutoFrameRate: Bool,
-        colorSpace: AVCaptureColorSpace
+        colorSpace: AVCaptureColorSpace,
+        multiCam: Bool = false
     ) -> VideoFormatResult {
         var useAutoFrameRate = false
         var useLandscapeInPortrait = false
-        var formats = device.formats
+        var formats = multiCam ? device.formats.filter(\.isMultiCamSupported) : device.formats
         formats = formats.filter { $0.isFrameRateSupported(fps) }
         if #available(iOS 18, *), preferAutoFrameRate {
             let autoFrameRateFormats = formats.filter(\.isAutoVideoFrameRateSupported)
@@ -626,22 +647,46 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         }
     }
 
+    /// user-req: in face mode the front camera is a second, smaller file; the back camera keeps the take's size.
+    private func daysFaceSize(_ device: CaptureDevice, _ params: VideoUnitAttachParams) -> CGSize? {
+        guard params.devices.devices.count > 1, device.device.position == .front,
+              params.devices.getSceneDevice()?.device.position == .back
+        else {
+            return nil
+        }
+        return CGSize(width: 1280, height: 720)
+    }
+
+    private func hasMultiCamFormat(_ device: AVCaptureDevice, _ size: CGSize?) -> Bool {
+        let size = size ?? captureSize
+        if case .found = findVideoFormat(device: device, width: Int32(size.width), height: Int32(size.height), fps: fps,
+                                         preferAutoFrameRate: false, colorSpace: colorSpace, multiCam: true)
+        {
+            return true
+        }
+        return false
+    }
+
     private func setDeviceFormat(
         device: AVCaptureDevice?,
         fps: Float64,
         preferAutoFrameRate: Bool,
-        colorSpace: AVCaptureColorSpace
+        colorSpace: AVCaptureColorSpace,
+        size: CGSize? = nil,
+        multiCam: Bool = false
     ) {
         guard let device else {
             return
         }
+        let size = size ?? captureSize
         switch findVideoFormat(
             device: device,
-            width: Int32(captureSize.width),
-            height: Int32(captureSize.height),
+            width: Int32(size.width),
+            height: Int32(size.height),
             fps: fps,
             preferAutoFrameRate: preferAutoFrameRate,
-            colorSpace: colorSpace
+            colorSpace: colorSpace,
+            multiCam: multiCam
         ) {
         case let .found(format, useAutoFrameRate, useLandscapeInPortrait):
             applyDeviceFormat(device: device,

@@ -621,6 +621,7 @@ final class Recorder: NSObject, @unchecked Sendable {
     private func reset() {
         daysRecorderWriting = false
         DaysScorer.shared.reset()
+        DaysFace.shared.stop()
         daysRecorderInputs = "video=\(videoWriterInput != nil) audio=\(audioWriterInput != nil)"
         firstVideoAt = .invalid
         lastAudioAt = .invalid

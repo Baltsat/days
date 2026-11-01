@@ -237,7 +237,7 @@ enum DriveInput: Sendable {
     case resume
     case background(Bool)
     case bgFinished(String)
-    case requeue(name: String, startMs: Int64, path: String)
+    case requeue(name: String, startMs: Int64, path: String, width: Int, height: Int)
     case watchdog
 }
 
@@ -318,8 +318,8 @@ private actor DriveEngine {
             inBackground = value
             recover()
             wake()
-        case let .requeue(name, startMs, path):
-            requeue(name: name, startMs: startMs, path: path)
+        case let .requeue(name, startMs, path, width, height):
+            requeue(name: name, startMs: startMs, path: path, width: width, height: height)
             wake()
         case .bgFinished:
             recover()
@@ -472,7 +472,7 @@ private actor DriveEngine {
         return true
     }
 
-    private func requeue(name: String, startMs: Int64, path: String) {
+    private func requeue(name: String, startMs: Int64, path: String, width: Int = 1920, height: Int = 1080) {
         let dir = root.appending(component: name)
         guard sessions[name] == nil, !FileManager.default.fileExists(atPath: dir.path),
               let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? Int64, size > 0
@@ -481,7 +481,8 @@ private actor DriveEngine {
         }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var manifest = DriveManifest(name: name, startMs: startMs, info: DriveSessionInfo(
-            device: "iPhone", codec: "h264", width: 1920, height: 1080, fps: 30, bitrateKbps: 12000, localPath: path
+            device: "iPhone", codec: width == 1920 ? "h264" : "hevc", width: width, height: height, fps: 30,
+            bitrateKbps: width == 1920 ? 12000 : DaysFace.bitrate / 1000, localPath: path
         ))
         manifest.closed = true
         manifest.bytesTotal = size
@@ -1120,7 +1121,7 @@ private actor DriveEngine {
     private func sidecarData(_ session: DriveSession) throws -> Data {
         let manifest = session.manifest
         let sidecar = DriveSidecar(
-            session: String(manifest.name.dropLast("_phone".count)),
+            session: String(manifest.name[..<(manifest.name.lastIndex(of: "_") ?? manifest.name.endIndex)]),
             startMs: manifest.startMs,
             endMs: manifest.endMs,
             device: manifest.info.device,
@@ -1308,8 +1309,8 @@ final class DriveUploader: @unchecked Sendable {
         inputs.yield(.resume)
     }
 
-    func requeue(name: String, startMs: Int64, path: String) {
-        inputs.yield(.requeue(name: name, startMs: startMs, path: path))
+    func requeue(name: String, startMs: Int64, path: String, width: Int = 1920, height: Int = 1080) {
+        inputs.yield(.requeue(name: name, startMs: startMs, path: path, width: width, height: height))
     }
 }
 

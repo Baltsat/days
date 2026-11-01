@@ -615,7 +615,14 @@ final class DaysIndex: ObservableObject {
         }
         var scenes: [DaysRawScene] = []
         var live: DaysRawLive?
-        for (index, item) in daysQueue.items.enumerated().reversed() {
+        var faces: [String: DaysAngle] = [:]
+        for item in daysQueue.items where item.name.hasSuffix("_webcam") {
+            faces[String(item.name.dropLast("_webcam".count)) + "_phone"] = DaysAngle(
+                angle: "face", youtube: item.youTubeId, driveId: item.driveFileId, bytes: item.driveTotal,
+                uploaded: item.driveDone ? item.driveTotal : min(item.driveAcked, item.driveTotal)
+            )
+        }
+        for (index, item) in daysQueue.items.filter({ !$0.name.hasSuffix("_webcam") }).enumerated().reversed() {
             let isLive = recording && index == 0 && ends[item.name] == nil
             let bytes = item.driveTotal
             let estimate = resolved(item.name, item.startMs, bytes)
@@ -632,7 +639,7 @@ final class DaysIndex: ObservableObject {
                                    bytes: bytes,
                                    uploaded: uploaded,
                                    thumbs: phoneThumbs[item.name] ?? [],
-                                   sprite: phoneSprites[item.name])],
+                                   sprite: phoneSprites[item.name])] + (faces[item.name].map { [$0] } ?? []),
                 endEst: !isLive && estimate.1,
                 places: places[item.name] ?? []
             ))
@@ -655,16 +662,16 @@ final class DaysIndex: ObservableObject {
         scenes.sort { $0.startMs < $1.startMs }
         let found = UserDefaults.standard.dictionary(forKey: daysFoundOnDriveKey) as? [String: String] ?? [:]
         for index in scenes.indices {
-            for angleIndex in scenes[index].angles.indices where scenes[index].angles[angleIndex].driveId == nil {
+            for angleIndex in scenes[index].angles.indices where scenes[index].angles[angleIndex].angle == "phone" && scenes[index].angles[angleIndex].driveId == nil {
                 if let id = found[scenes[index].session] {
                     scenes[index].angles[angleIndex].driveId = id
                     scenes[index].angles[angleIndex].uploaded = scenes[index].angles[angleIndex].bytes
                 }
             }
-            for angleIndex in scenes[index].angles.indices where scenes[index].angles[angleIndex].thumbs.isEmpty {
+            for angleIndex in scenes[index].angles.indices where scenes[index].angles[angleIndex].angle == "phone" && scenes[index].angles[angleIndex].thumbs.isEmpty {
                 scenes[index].angles[angleIndex].thumbs = phoneThumbs[scenes[index].session] ?? []
             }
-            for angleIndex in scenes[index].angles.indices where scenes[index].angles[angleIndex].sprite == nil {
+            for angleIndex in scenes[index].angles.indices where scenes[index].angles[angleIndex].angle == "phone" && scenes[index].angles[angleIndex].sprite == nil {
                 scenes[index].angles[angleIndex].sprite = phoneSprites[scenes[index].session]
             }
         }
