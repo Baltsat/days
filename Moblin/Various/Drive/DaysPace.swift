@@ -14,12 +14,6 @@ final class DaysPace: @unchecked Sendable {
         shared.lock.withLock { shared.streaming || shared.recording }
     }
 
-    /// user-req: recording on a charger and unmetered Wi-Fi uploads finished takes at full speed; dropped frames or heat drop back to paced chunks.
-    static var full: Bool {
-        let (streaming, recording) = shared.lock.withLock { (shared.streaming, shared.recording) }
-        return !(streaming || recording) || (!streaming && DaysGovernor.fullPower)
-    }
-
     static var lanes: Int {
         DaysGovernor.lanes
     }

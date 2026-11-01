@@ -260,6 +260,10 @@ private actor DriveEngine {
     private var workers: [String: (lane: Int, task: Task<Void, Never>)] = [:]
     private var folderTasks: [String: Task<String, Error>] = [:]
     private var inBackground = false
+    /// science-ref: device log 2026-11-01 — one detached task per file ran ~0.17 MB/s, 8 MB chunk tasks ~0.8 MB/s per lane; detach only when iOS may suspend us.
+    private var detachedMode: Bool {
+        inBackground && !DaysPace.live
+    }
     private var lastStatus = ""
     private var lastBgLog = Date.distantPast
     private var bgProgress: [String: (sent: Int64, at: Date)] = [:]
@@ -533,9 +537,9 @@ private actor DriveEngine {
         guard sessions.values.contains(where: { $0.manifest.bgActive }) else {
             return
         }
-        if !DaysPace.full {
+        if !detachedMode {
             for session in sessions.values where session.manifest.bgActive {
-                daysLog("detached task paused for recording \(session.manifest.name)")
+                daysLog("detached task back to chunks \(session.manifest.name)")
                 await DaysBackgroundUploader.shared.cancelDetached(name: session.manifest.name)
                 session.manifest.bgActive = false
                 session.needsResync = true
@@ -750,7 +754,7 @@ private actor DriveEngine {
         if session.manifest.fromFile {
             return try await stepFile(session, uploadUrl: uploadUrl, lane: lane)
         }
-        if session.manifest.closed, DaysPace.full, try await startBackground(session, uploadUrl: uploadUrl, lane: lane) {
+        if session.manifest.closed, detachedMode, try await startBackground(session, uploadUrl: uploadUrl, lane: lane) {
             return false
         }
         let committed = current === session ? session.tailIndex : session.committedParts()
@@ -855,12 +859,10 @@ private actor DriveEngine {
             setStatus("Google Drive: local recording missing")
             return false
         }
-        if !DaysPace.full {
-            await DaysPace.pauseWhileLive()
-        }
+        await DaysPace.pauseWhileLive()
         let total = session.manifest.bytesTotal
         let acked = session.manifest.acked
-        if DaysPace.full {
+        if detachedMode {
             let whole = acked == 0
             session.manifest.remStart = acked
             session.manifest.remEnd = whole ? total : detachedEnd(acked: acked, total: total)
@@ -960,7 +962,7 @@ private actor DriveEngine {
         guard let start = session.manifest.remStart, let end = session.manifest.remEnd else {
             return false
         }
-        if session.manifest.acked >= end || (!DaysPace.full && session.manifest.fromFile) {
+        if session.manifest.acked >= end || (!detachedMode && session.manifest.fromFile) {
             clearRemainder(session)
             return true
         }
@@ -968,14 +970,14 @@ private actor DriveEngine {
             await DaysBackgroundUploader.shared.cancelDetached(name: session.manifest.name)
             try assemble(session)
         }
-        guard !DaysPace.full else {
+        guard !detachedMode else {
             _ = try await startDetached(session, uploadUrl: uploadUrl, lane: lane)
             return false
         }
         await DaysPace.pauseWhileLive()
         let started = Date()
         let acked = session.manifest.acked
-        let count = Int(min(Int64(DaysPace.chunkBytes), end - acked))
+        let count = Int(min(Int64(DaysPace.live ? DaysPace.chunkBytes : driveChunkParts * drivePartSize), end - acked))
         let chunk = try daysReadRange(remainderUrl(session), offset: acked - start, count: count)
         session.needsResync = true
         let result = try await api.putChunk(
