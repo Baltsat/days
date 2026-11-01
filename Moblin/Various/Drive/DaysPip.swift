@@ -1,0 +1,164 @@
+import AVFoundation
+import SwiftUI
+
+/// user-req: face mode shows the front camera in a small draggable window; a tap swaps it with the big view.
+/// Preview only: both files keep their own angle whatever is on screen.
+@MainActor
+final class DaysPip: ObservableObject {
+    static let shared = DaysPip()
+    @Published var active = false {
+        didSet { sync() }
+    }
+
+    @Published var swapped = false {
+        didSet { sync() }
+    }
+
+    @Published var live = false
+    var visible = true {
+        didSet { sync() }
+    }
+
+    let small = PreviewView()
+    let big = PreviewView()
+
+    private func sync() {
+        let on = active && visible
+        if !active {
+            live = false
+        }
+        small.layer.flushAndRemoveImage()
+        big.layer.flushAndRemoveImage()
+        let mirror = CGAffineTransform(scaleX: -1, y: 1)
+        small.layer.setAffineTransform(swapped ? .identity : mirror)
+        big.layer.setAffineTransform(swapped ? mirror : .identity)
+        daysPipFeed.set(face: on ? (swapped ? big : small) : nil, scene: on && swapped ? small : nil)
+    }
+}
+
+final class DaysPipFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var face: PreviewView?
+    private var scene: PreviewView?
+    private var seen = false
+
+    func set(face: PreviewView?, scene: PreviewView?) {
+        lock.withLock {
+            self.face = face
+            self.scene = scene
+            seen = false
+        }
+    }
+
+    func face(_ buffer: CMSampleBuffer) {
+        let (view, first) = lock.withLock {
+            let first = face != nil && !seen
+            seen = seen || face != nil
+            return (face, first)
+        }
+        guard let view else {
+            return
+        }
+        if first {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    DaysPip.shared.live = DaysPip.shared.active
+                }
+            }
+        }
+        buffer.setAttachmentDisplayImmediately()
+        view.enqueue(buffer, isFirstAfterAttach: false)
+    }
+
+    func scene(_ buffer: CMSampleBuffer) {
+        guard let view = lock.withLock({ scene }) else {
+            return
+        }
+        buffer.setAttachmentDisplayImmediately()
+        view.enqueue(buffer, isFirstAfterAttach: false)
+    }
+}
+
+let daysPipFeed = DaysPipFeed()
+
+private struct DaysPipLayer: UIViewRepresentable {
+    let view: PreviewView
+
+    func makeUIView(context _: Context) -> PreviewView {
+        view.videoGravity = .resizeAspectFill
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_: PreviewView, context _: Context) {}
+}
+
+struct DaysPipBigView: View {
+    @ObservedObject var pip = DaysPip.shared
+
+    var body: some View {
+        if pip.active, pip.live, pip.swapped {
+            DaysPipLayer(view: pip.big)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+struct DaysPipWindow: View {
+    @ObservedObject var pip = DaysPip.shared
+    @ObservedObject var dim: DaysDim
+    let screen: CGSize
+    let portrait: Bool
+    @AppStorage("daysPipCorner") private var corner = 1
+    @State private var drag = CGSize.zero
+
+    private var size: CGSize {
+        portrait ? CGSize(width: 96, height: 170) : CGSize(width: 170, height: 96)
+    }
+
+    private func point(_ corner: Int) -> CGPoint {
+        let x = corner % 2 == 0 ? 14 + size.width / 2 : screen.width - 14 - size.width / 2
+        let top = portrait ? 64.0 : 56.0
+        let bottom = portrait ? 280.0 : 110.0
+        let y = corner < 2 ? top + size.height / 2 : screen.height - bottom - size.height / 2
+        return CGPoint(x: x, y: y)
+    }
+
+    var body: some View {
+        ZStack {
+            if pip.active, pip.live {
+                let at = point(corner)
+                DaysPipLayer(view: pip.small)
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(.white.opacity(0.35), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .position(x: at.x + drag.width, y: at.y + drag.height)
+                    .gesture(DragGesture(minimumDistance: 6)
+                        .onChanged { drag = $0.translation }
+                        .onEnded { value in
+                            let end = CGPoint(x: at.x + value.predictedEndTranslation.width,
+                                              y: at.y + value.predictedEndTranslation.height)
+                            let next = (0 ..< 4).min {
+                                hypot(point($0).x - end.x, point($0).y - end.y) < hypot(point($1).x - end.x, point($1).y - end.y)
+                            } ?? corner
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                corner = next
+                                drag = .zero
+                            }
+                        })
+                    .simultaneousGesture(TapGesture().onEnded {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        pip.swapped.toggle()
+                    })
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: pip.live)
+        .onAppear { pip.visible = !dim.dimmed }
+        .onDisappear { pip.visible = false }
+        .onChange(of: dim.dimmed) { pip.visible = !$0 }
+    }
+}

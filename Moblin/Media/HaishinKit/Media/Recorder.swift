@@ -79,6 +79,9 @@ final class Recorder: NSObject, @unchecked Sendable {
     private var basePresentationTimeStamp: CMTime = .invalid
     private var nextAudioPresentationTimeStamp: CMTime = .invalid
     private var isRecording: Bool = false
+    private var finishing: [ObjectIdentifier: FileHandle?] = [:]
+    private var parkedHandle: FileHandle?
+    private var held: [(Data, AVAssetSegmentType, AVAssetSegmentReport?)] = []
     weak var delegate: (any RecorderDelegate)?
 
     func setAudioChannelsMap(map: [Int: Int]) {
@@ -120,7 +123,14 @@ final class Recorder: NSObject, @unchecked Sendable {
     }
 
     func setUrl(url: URL?) {
+        queue.async {
+            self.setUrlInternal(url: url)
+        }
+    }
+
+    private func setUrlInternal(url: URL?) {
         fileWriterQueue.async {
+            self.parkedHandle = url == nil ? self.fileHandle : nil
             if let url {
                 try? Data().write(to: url)
                 self.fileHandle = FileHandle(forWritingAtPath: url.path)
@@ -268,6 +278,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             recorder: audio: Append failed with \(writer.error?.localizedDescription ?? "") \
             (status: \(writer.status))
             """)
+            daysLog("recorder audio append failed \(writer.error?.localizedDescription ?? "") status=\(writer.status.rawValue)")
             stopRunningInternal()
             return false
         }
@@ -348,6 +359,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             recorder: video: Append failed with \(writer.error?.localizedDescription ?? "") \
             (status: \(writer.status))
             """)
+            daysLog("recorder video append failed \(writer.error?.localizedDescription ?? "") status=\(writer.status.rawValue)")
             stopRunningInternal()
         }
     }
@@ -580,7 +592,7 @@ final class Recorder: NSObject, @unchecked Sendable {
         writer?.preferredOutputSegmentInterval = CMTime(seconds: 2)
         writer?.delegate = self
         writer?.initialSegmentStartTime = .zero
-        setUrl(url: url)
+        setUrlInternal(url: url)
     }
 
     private func stopRunningInternal() {
@@ -599,9 +611,22 @@ final class Recorder: NSObject, @unchecked Sendable {
         // mediaplaybackd iOS process leaks threads and uses a lot of CPU when calling
         // finishWriting when audio and video has not been appended.
         if hasAudioAndVideoBeenAppended() {
+            fileWriterQueue.async {
+                self.finishing[ObjectIdentifier(writer)] = self.fileHandle ?? self.parkedHandle
+                self.parkedHandle = nil
+            }
             writer.finishWriting {
                 fileWriterQueue.async {
                     driveUploader.recorderStopped()
+                    self.finishing[ObjectIdentifier(writer)] = nil
+                    guard self.finishing.isEmpty else {
+                        return
+                    }
+                    let held = self.held
+                    self.held = []
+                    for (data, type, report) in held {
+                        self.output(data, type, report)
+                    }
                 }
                 self.delegate?.recorderFinished()
             }
@@ -658,32 +683,45 @@ func daysRecordingQuality() -> Double {
 }
 
 extension Recorder: AVAssetWriterDelegate {
-    func assetWriter(_: AVAssetWriter,
+    /// user-req: a mid-take file switch loses no frames; the next writer starts at once and its segments wait
+    /// until the finishing writer has flushed its tail into the old file and Drive session.
+    func assetWriter(_ writer: AVAssetWriter,
                      didOutputSegmentData segmentData: Data,
                      segmentType: AVAssetSegmentType,
                      segmentReport: AVAssetSegmentReport?)
     {
         fileWriterQueue.async {
-            self.fileHandle?.write(segmentData)
-            driveUploader.segment(segmentData, initial: segmentType == .initialization)
-            if segmentType == .initialization {
-                self.initSegment = segmentData
+            if let handle = self.finishing[ObjectIdentifier(writer)] {
+                handle?.write(segmentData)
+                driveUploader.segment(segmentData, initial: false)
+            } else if !self.finishing.isEmpty {
+                self.held.append((segmentData, segmentType, segmentReport))
+            } else {
+                self.output(segmentData, segmentType, segmentReport)
             }
-            if self.replay {
-                switch segmentType {
-                case .initialization:
-                    self.delegate?.recorderInitSegment(data: segmentData)
-                case .separable:
-                    if let report = segmentReport?.trackReports.first {
-                        self.delegate?.recorderDataSegment(segment: RecorderDataSegment(
-                            data: segmentData,
-                            startTime: report.earliestPresentationTimeStamp.seconds,
-                            duration: report.duration.seconds
-                        ))
-                    }
-                default:
-                    break
+        }
+    }
+
+    private func output(_ segmentData: Data, _ segmentType: AVAssetSegmentType, _ segmentReport: AVAssetSegmentReport?) {
+        fileHandle?.write(segmentData)
+        driveUploader.segment(segmentData, initial: segmentType == .initialization)
+        if segmentType == .initialization {
+            initSegment = segmentData
+        }
+        if replay {
+            switch segmentType {
+            case .initialization:
+                delegate?.recorderInitSegment(data: segmentData)
+            case .separable:
+                if let report = segmentReport?.trackReports.first {
+                    delegate?.recorderDataSegment(segment: RecorderDataSegment(
+                        data: segmentData,
+                        startTime: report.earliestPresentationTimeStamp.seconds,
+                        duration: report.duration.seconds
+                    ))
                 }
+            default:
+                break
             }
         }
     }

@@ -225,7 +225,7 @@ extension Model {
             daysFaceCooling = true
             daysLog("face camera off mid-take thermal=\(state.rawValue)")
             driveUploader.event(type: "face", detail: "{\"on\":false,\"thermal\":\(state.rawValue)}")
-            attachCamera()
+            daysFacePause()
             return
         }
         let target: DaysPreset
@@ -244,14 +244,44 @@ extension Model {
             setStreamFps()
             return
         }
+        daysRollResolution()
+    }
+
+    /// user-req: no lost footage on a mid-take quality change; the camera keeps running at its format, only the
+    /// canvas shrinks and the recorder switches files once the pipeline is on the new size (a few frames).
+    /// The camera is re-attached at the new size after the take.
+    func daysRollResolution(then: (@MainActor () -> Void)? = nil) {
+        daysCameraStale = true
         stopRecorderIfNeeded(forceStop: true)
         setStreamResolution()
         setStreamFps()
         setStreamBitrate(stream: stream)
-        startDriveSessionIfNeeded()
-        daysRestartRecorder(attachCamera: true)
+        processorControlQueue.async {
+            processorPipelineQueue.async {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard self.isRecording else {
+                            return
+                        }
+                        self.startDriveSessionIfNeeded()
+                        self.daysRestartRecorder(attachCamera: false)
+                        then?()
+                    }
+                }
+            }
+        }
+    }
+
+    func daysTakeEnded() {
+        guard daysCameraStale else {
+            return
+        }
+        daysCameraStale = false
+        attachCamera()
     }
 }
+
+@MainActor private var daysCameraStale = false
 
 @MainActor private var daysThermalStepAt = Date.distantPast
 
@@ -526,6 +556,7 @@ extension AVCaptureDevice {
 
 @MainActor var daysClipActive = false
 @MainActor private var daysFaceCooling = false
+@MainActor var daysFaceAttached: UUID?
 @MainActor private var daysClipAt = Date.distantPast
 
 extension Model {
@@ -578,14 +609,42 @@ extension Model {
         return makeCaptureDevice(device: front)
     }
 
+    /// user-req: toggling face mid-take never cuts the main take; off just stops the face file, on reuses an
+    /// attached front camera or steps the take to 1080p (multi-cam has no 4K) before adding it.
     func daysSetFace(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: DaysFace.key)
         daysFaceCooling = false
         daysLog("face camera \(on)")
-        if !isRecording {
+        guard isRecording else {
             DaysQuality.shared.applied = nil
             daysAutoPreset()
+            attachCamera()
+            return
         }
-        attachCamera()
+        guard on else {
+            daysFacePause()
+            return
+        }
+        if let id = daysFaceAttached {
+            DaysFace.shared.use(camera: id)
+            DaysPip.shared.active = true
+            return
+        }
+        let applied = DaysQuality.shared.applied ?? .allDay
+        guard applied.values.resolution != DaysPreset.allDay.values.resolution else {
+            attachCamera()
+            return
+        }
+        DaysQuality.shared.applied = .allDay
+        DaysQuality.shared.reason = "face camera"
+        daysLog("quality step \(applied.short) -> \(DaysPreset.allDay.short) mid-take for face camera")
+        daysApplyPreset(.allDay, reload: false)
+        daysRollResolution { self.attachCamera() }
+    }
+
+    private func daysFacePause() {
+        DaysFace.shared.use(camera: nil)
+        DaysPip.shared.active = false
+        daysCameraStale = true
     }
 }

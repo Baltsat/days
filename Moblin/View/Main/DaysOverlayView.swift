@@ -27,16 +27,21 @@ private var daysFakeRecording: Bool {
     return reason
 }
 
-private struct DaysGlass: ViewModifier {
-    func body(content: Content) -> some View {
-        content.background(Color.black.opacity(0.5), in: Capsule())
-            .environment(\.colorScheme, .dark)
-    }
-}
-
 private extension View {
+    /// user-req: controls sit on Liquid Glass like the native Camera app; older iOS gets dark material.
     func daysGlass() -> some View {
-        modifier(DaysGlass())
+        daysGlass(Capsule())
+    }
+
+    @ViewBuilder
+    func daysGlass<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+                .environment(\.colorScheme, .dark)
+        } else {
+            background(.ultraThinMaterial, in: shape)
+                .environment(\.colorScheme, .dark)
+        }
     }
 }
 
@@ -192,26 +197,49 @@ private struct DaysQualityChip: View {
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
-                .frame(height: 44)
-                .daysGlass()
+                .frame(height: 36)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .daysGlass(Capsule(), interactive: true)
     }
 }
 
 private struct DaysRoundButton: View {
     let systemName: String
-    var size: CGFloat = 44
+    var size: CGFloat = 52
     var tint: Color = .white
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: size * 0.38, weight: .regular))
+                .font(.system(size: size * 0.38, weight: .medium))
                 .foregroundStyle(tint)
                 .frame(width: size, height: size)
-                .background(Color.black.opacity(0.5), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .daysGlass(Circle(), interactive: true)
+    }
+}
+
+private struct DaysTrayIcon: View {
+    let systemName: String
+    var on = false
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            Image(systemName: systemName)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(on ? .black : .white)
+                .frame(width: 40, height: 40)
+                .background(on ? Color.yellow : .clear, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
     }
@@ -222,9 +250,7 @@ private struct DaysTorchButton: View {
     @ObservedObject var overlay: StreamOverlay
 
     var body: some View {
-        DaysRoundButton(systemName: overlay.isTorchOn ? "bolt.fill" : "bolt.slash.fill",
-                        tint: overlay.isTorchOn ? .yellow : .white)
-        {
+        DaysTrayIcon(systemName: overlay.isTorchOn ? "bolt.fill" : "bolt.slash", on: overlay.isTorchOn) {
             model.toggleTorch()
         }
     }
@@ -253,7 +279,7 @@ private struct DaysScreenPickerView: UIViewRepresentable {
 
 private struct DaysScreenButton: View {
     var body: some View {
-        DaysRoundButton(systemName: "rectangle.on.rectangle") {}
+        DaysTrayIcon(systemName: "rectangle.on.rectangle") {}
             .allowsHitTesting(false)
             .overlay(DaysScreenPickerView())
     }
@@ -263,7 +289,7 @@ private struct DaysFlipButton: View {
     let model: Model
 
     var body: some View {
-        DaysRoundButton(systemName: "arrow.triangle.2.circlepath.camera") {
+        DaysRoundButton(systemName: "arrow.triangle.2.circlepath") {
             model.daysFlipCamera()
         }
     }
@@ -300,7 +326,7 @@ private struct DaysFaceButton: View {
     @AppStorage(DaysFace.key) private var on = false
 
     var body: some View {
-        DaysRoundButton(systemName: on ? "person.crop.square.fill" : "person.crop.square", tint: on ? .yellow : .white) {
+        DaysTrayIcon(systemName: on ? "person.crop.rectangle.stack.fill" : "person.crop.rectangle.stack", on: on) {
             model.daysSetFace(!on)
         }
     }
@@ -402,8 +428,8 @@ private struct DaysZoomPillView: View {
             Text(label)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(active ? .white : .white.opacity(0.6))
-                .frame(width: 36, height: 36)
-                .background(active ? Color.white.opacity(0.18) : .clear, in: Circle())
+                .frame(width: 38, height: 38)
+                .background(active ? Color.white.opacity(0.22) : .clear, in: Circle())
         }
         .buttonStyle(.plain)
     }
@@ -479,46 +505,43 @@ struct DaysOverlayView: View {
         DaysStatusPill(drive: drive, battery: model.battery, status: model.statusOther, isLive: model.isLive)
     }
 
-    private var pair: some View {
-        HStack(spacing: 10) {
-            if !rec {
-                DaysQualityChip(model: model)
-            }
-            DaysRoundButton(systemName: "film.stack", size: rec ? 40 : 44) {
-                showHome = true
-            }
-        }
-    }
-
     private var topRight: some View {
         VStack(alignment: .trailing, spacing: 10) {
             if rec {
                 statusPill
+            } else {
+                DaysQualityChip(model: model)
             }
-            pair
         }
     }
 
-    private var controls: some View {
-        HStack(spacing: 12) {
-            DaysRoundButton(systemName: "moon") {
+    private var library: some View {
+        DaysRoundButton(systemName: "film.stack") {
+            showHome = true
+        }
+    }
+
+    /// user-req: one glass tray for the toggles, like the native Camera's control strip; it must fit a 375 pt screen.
+    private var tray: some View {
+        HStack(spacing: 2) {
+            DaysTrayIcon(systemName: "moon") {
                 model.setStealthMode(on: true)
             }
-            DaysFlipButton(model: model)
             if DaysFace.supported {
                 DaysFaceButton(model: model)
             }
             DaysScreenButton()
             DaysTorchButton(model: model, overlay: model.streamOverlay)
-            DaysRoundButton(systemName: "doc.plaintext", tint: prompter.shown ? .yellow : .white) {
+            DaysTrayIcon(systemName: "text.alignleft", on: prompter.shown) {
                 if prompter.shown {
                     prompter.close()
                 } else {
                     prompter.shown = true
                 }
             }
-            DaysZoomIfBack(model: model, overlay: model.streamOverlay)
         }
+        .padding(4)
+        .daysGlass()
     }
 
     private var record: some View {
@@ -532,8 +555,10 @@ struct DaysOverlayView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
+                DaysPipBigView()
                 DaysPrompterOverlay(screen: geometry.size, recording: rec)
                 content(portrait: geometry.size.height >= geometry.size.width)
+                DaysPipWindow(dim: daysDim, screen: geometry.size, portrait: geometry.size.height >= geometry.size.width)
             }
         }
         .onChange(of: isRecording) { recording in
@@ -582,9 +607,20 @@ struct DaysOverlayView: View {
                 Spacer()
                 DaysLockBadge(camera: model.camera)
                     .padding(.bottom, 10)
-                controls
-                    .padding(.bottom, 22)
-                record
+                DaysZoomIfBack(model: model, overlay: model.streamOverlay)
+                    .padding(.bottom, 12)
+                tray
+                    .padding(.bottom, 18)
+                HStack(alignment: .top) {
+                    library
+                        .padding(.top, 16)
+                    Spacer()
+                    record
+                    Spacer()
+                    DaysFlipButton(model: model)
+                        .padding(.top, 16)
+                }
+                .padding(.horizontal, 12)
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
@@ -594,16 +630,21 @@ struct DaysOverlayView: View {
                 VStack(alignment: .leading) {
                     pill
                     Spacer()
-                    HStack {
-                        controls
+                    HStack(spacing: 12) {
+                        tray
+                        DaysZoomIfBack(model: model, overlay: model.streamOverlay)
                     }
                 }
                 Spacer()
-                VStack(alignment: .trailing) {
+                VStack(alignment: .trailing, spacing: 16) {
                     topRight
                     Spacer()
                     DaysLockBadge(camera: model.camera)
+                    DaysFlipButton(model: model)
+                        .padding(.trailing, 16)
                     record
+                    library
+                        .padding(.trailing, 16)
                 }
             }
             .padding(.horizontal, 20)

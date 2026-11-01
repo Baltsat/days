@@ -2965,7 +2965,9 @@ final class Model: NSObject, ObservableObject {
         lastAttachCompletedTime = nil
         let isMirrored = getVideoMirroredOnScreen()
         let devices = getBuiltinCameraDevices(scene: scene, sceneDevice: cameraDevice)
-        DaysFace.shared.use(camera: daysFaceDevice(sceneDevice: cameraDevice)?.id)
+        daysFaceAttached = daysFaceDevice(sceneDevice: cameraDevice)?.id
+        DaysFace.shared.use(camera: daysFaceAttached)
+        DaysPip.shared.active = daysFaceAttached != nil
         let showCameraPreview = updateShowCameraPreview()
         let attachCameraPreview = showCameraPreview || database.alwaysAttachCameraPreview
         if attachCameraPreview {

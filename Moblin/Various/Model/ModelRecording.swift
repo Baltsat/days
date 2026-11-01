@@ -52,6 +52,7 @@ extension Model {
         media.setRecordUrl(url: nil)
         suspendRecording()
         daysPickStereoMic()
+        daysTakeEnded()
     }
 
     func resumeRecording() -> Bool {

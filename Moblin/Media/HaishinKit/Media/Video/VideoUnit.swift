@@ -1074,10 +1074,12 @@ extension VideoUnit: VideoCaptureSessionDelegate {
             enqueueVideoPreview(cameraId: cameraId, sampleBuffer: sampleBuffer)
         }
         if cameraId != sceneVideoSourceId, DaysFace.shared.accepts(cameraId) {
+            daysPipFeed.face(sampleBuffer)
             DaysFace.shared.append(sampleBuffer)
             return
         }
         if cameraId == sceneVideoSourceId {
+            daysPipFeed.scene(sampleBuffer)
             var sampleBuffer = sampleBuffer
             if let bufferedVideo = appendBufferedBuiltinVideo(sampleBuffer, device) {
                 for bufferedVideoBuiltin in bufferedVideoBuiltins.values {
