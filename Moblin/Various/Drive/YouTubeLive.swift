@@ -345,7 +345,7 @@ extension Model {
         daysModel = self
         _ = daysPathObserverRegistered
         let defaults = UserDefaults.standard
-        guard defaults.object(forKey: youTubeEnabledKey) as? Bool ?? true,
+        guard defaults.object(forKey: youTubeEnabledKey) as? Bool ?? true, !daysClipActive,
               driveAuth.isSignedIn, driveAuth.hasScope(youTubeScope), !isLive, youTubeSession == nil,
               youTubeTask == nil
         else {

@@ -509,3 +509,43 @@ extension AVCaptureDevice {
         isSubjectAreaChangeMonitoringEnabled = true
     }
 }
+
+@MainActor var daysClipActive = false
+@MainActor private var daysClipAt = Date.distantPast
+
+extension Model {
+    /// user-req: a held clip is always 4K, like a quick Telegram video; the next take goes back to Auto.
+    func daysClipStart() {
+        guard !isRecording else {
+            return
+        }
+        daysClipActive = true
+        daysClipAt = Date()
+        if DaysQuality.shared.applied != .max, statusOther.thermalState != .critical, daysCameraHas4K() {
+            DaysQuality.shared.applied = .max
+            DaysQuality.shared.reason = "clip"
+            daysLog("quality clip -> 4K30")
+            daysApplyPreset(.max)
+        }
+        daysLog("clip start")
+        startRecording()
+    }
+
+    /// science-ref: mirror.py skips stems under 200 kB, so a clip runs at least 2 s.
+    func daysClipStop() {
+        guard daysClipActive else {
+            return
+        }
+        let wait = max(0, 2 - Date().timeIntervalSince(daysClipAt))
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard daysClipActive else {
+                return
+            }
+            daysClipActive = false
+            daysLog("clip stop \(String(format: "%.1f", Date().timeIntervalSince(daysClipAt)))s")
+            self.stopRecording()
+            DaysQuality.shared.applied = nil
+            self.daysAutoPreset()
+        }
+    }
+}

@@ -262,7 +262,7 @@ private actor DriveEngine {
     private var inBackground = false
     /// science-ref: device log 2026-11-01 — one detached task per file ran ~0.17 MB/s, 8 MB chunk tasks ~0.8 MB/s per lane; detach only when iOS may suspend us.
     private var detachedMode: Bool {
-        inBackground && !DaysPace.live
+        inBackground && !DaysPace.live && !DaysAwake.active
     }
     private var lastStatus = ""
     private var lastBgLog = Date.distantPast
@@ -588,6 +588,8 @@ private actor DriveEngine {
     }
 
     private func drain() async {
+        let pending = sessions.values.contains { !$0.manifest.done && !$0.manifest.failed }
+        DaysAwake.set(inBackground && !DaysPace.live && pending && DaysGovernor.charging && driveAuth.isSignedIn && DaysNet.shared.canUpload())
         await reconcileBackground()
         guard driveAuth.isSignedIn else {
             if sessions.values.contains(where: { !$0.manifest.done && !$0.manifest.failed }) {
@@ -604,7 +606,7 @@ private actor DriveEngine {
         }
         let eligible = sessions.values
             .filter { !$0.manifest.done && !$0.manifest.failed && !$0.manifest.bgActive && workers[$0.manifest.name] == nil }
-            .sorted { ($0.manifest.bytesTotal - $0.manifest.acked) < ($1.manifest.bytesTotal - $1.manifest.acked) }
+            .sorted { ($0.manifest.closed ? 1 : 0, $0.manifest.startMs) < ($1.manifest.closed ? 1 : 0, $1.manifest.startMs) }
         let detached = sessions.values.filter { $0.manifest.bgActive }.count
         var free = (DaysPace.live ? DaysPace.lanes : DaysBackgroundUploader.lanes) - workers.count - detached
         for session in eligible where free > 0 {

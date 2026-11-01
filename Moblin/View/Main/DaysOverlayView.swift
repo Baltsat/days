@@ -299,7 +299,12 @@ private struct DaysRecordButton: View {
     let isRecording: Bool
     let onStart: () -> Void
     let onStop: () -> Void
+    let onClipStart: () -> Void
+    let onClipEnd: () -> Void
     @State private var progress = 0.0
+    @State private var pressAt: Date?
+    @State private var hold: DispatchWorkItem?
+    @State private var clipping = false
 
     var body: some View {
         VStack(spacing: 10) {
@@ -315,36 +320,61 @@ private struct DaysRecordButton: View {
                     .frame(width: isRecording ? 28 : 60, height: isRecording ? 28 : 60)
             }
             .frame(width: 84, height: 84)
+            .scaleEffect(clipping ? 1.15 : 1)
             .contentShape(Circle())
             .animation(.easeInOut(duration: 0.2), value: isRecording)
-            .onTapGesture {
-                if !isRecording {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    onStart()
-                }
-            }
-            .onLongPressGesture(minimumDuration: 1.5, maximumDistance: 60) {
-                if isRecording {
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    progress = 0
-                    onStop()
-                }
-            } onPressingChanged: { pressing in
-                if pressing, isRecording {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.linear(duration: 1.5)) {
-                        progress = 1
-                    }
-                } else {
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        progress = 0
-                    }
-                }
-            }
-            Text(isRecording ? "Hold to cut" : "Roll")
+            .animation(.easeInOut(duration: 0.2), value: clipping)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { _ in pressed() }.onEnded { _ in released() })
+            Text(clipping ? "Release to save" : isRecording ? "Hold to cut" : "Roll · hold for clip")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.8))
                 .shadow(color: .black.opacity(0.6), radius: 2, y: 1)
+        }
+    }
+
+    /// user-req: tap starts a take, hold while idle records a 4K clip until release, hold 1.5 s while recording cuts.
+    private func pressed() {
+        guard pressAt == nil else {
+            return
+        }
+        pressAt = Date()
+        let recording = isRecording
+        if recording {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.linear(duration: 1.5)) {
+                progress = 1
+            }
+        }
+        let work = DispatchWorkItem {
+            if recording {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                progress = 0
+                onStop()
+            } else {
+                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                clipping = true
+                onClipStart()
+            }
+        }
+        hold = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (recording ? 1.5 : 0.35), execute: work)
+    }
+
+    private func released() {
+        let held = Date().timeIntervalSince(pressAt ?? Date())
+        hold?.cancel()
+        hold = nil
+        pressAt = nil
+        withAnimation(.easeOut(duration: 0.15)) {
+            progress = 0
+        }
+        if clipping {
+            clipping = false
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onClipEnd()
+        } else if !isRecording, held < 0.35 {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onStart()
         }
     }
 }
@@ -480,7 +510,9 @@ struct DaysOverlayView: View {
     private var record: some View {
         DaysRecordButton(isRecording: rec,
                          onStart: { model.startRecording() },
-                         onStop: { model.stopRecording() })
+                         onStop: { model.stopRecording() },
+                         onClipStart: { model.daysClipStart() },
+                         onClipEnd: { model.daysClipStop() })
     }
 
     var body: some View {

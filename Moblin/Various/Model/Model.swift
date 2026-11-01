@@ -1555,11 +1555,13 @@ final class Model: NSObject, ObservableObject {
             storeSettings()
             replaysStorage.store()
             stopAll()
+            driveUploader.resume()
         }
     }
 
     @objc func handleApplicationWillEnterForeground() {
         stopLiveActivity()
+        DaysAwake.set(false)
         DaysBackgroundTask.shared.end()
         guard !isMac() else {
             return
