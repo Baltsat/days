@@ -102,6 +102,21 @@ final class DriveApi: Sendable {
         return (object["user"] as? [String: Any])?["emailAddress"] as? String
     }
 
+    func freeBytes() async -> Int64? {
+        var components = URLComponents(string: "https://www.googleapis.com/drive/v3/about")!
+        components.queryItems = [URLQueryItem(name: "fields", value: "storageQuota")]
+        guard let (response, data) = try? await send(URLRequest(url: components.url!), body: nil),
+              response.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let quota = object["storageQuota"] as? [String: Any],
+              let limit = Int64(quota["limit"] as? String ?? ""),
+              let usage = Int64(quota["usage"] as? String ?? "")
+        else {
+            return nil
+        }
+        return limit - usage
+    }
+
     func findOrCreateFolder(name: String, parentId: String) async throws -> String {
         var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
         let query = "mimeType='application/vnd.google-apps.folder' and name='\(name)' "

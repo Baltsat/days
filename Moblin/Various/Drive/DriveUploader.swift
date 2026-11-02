@@ -257,6 +257,8 @@ private actor DriveEngine {
     private var current: DriveSession?
     private var sessions: [String: DriveSession] = [:]
     private var failures: [String: Int] = [:]
+    private var retryAt: [String: Date] = [:]
+    private var renewed: Set<String> = []
     private var workers: [String: (lane: Int, task: Task<Void, Never>)] = [:]
     private var folderTasks: [String: Task<String, Error>] = [:]
     private var inBackground = false
@@ -607,6 +609,7 @@ private actor DriveEngine {
         }
         let eligible = sessions.values
             .filter { !$0.manifest.done && !$0.manifest.failed && !$0.manifest.bgActive && workers[$0.manifest.name] == nil }
+            .filter { (retryAt[$0.manifest.name] ?? .distantPast) <= Date() }
             .sorted { ($0.manifest.closed ? 1 : 0, $0.manifest.startMs) < ($1.manifest.closed ? 1 : 0, $1.manifest.startMs) }
         let detached = sessions.values.filter { $0.manifest.bgActive }.count
         var free = (DaysPace.live ? DaysPace.lanes : DaysBackgroundUploader.lanes) - workers.count - detached
@@ -649,6 +652,7 @@ private actor DriveEngine {
                     break
                 }
                 failures[name] = 0
+                retryAt[name] = nil
                 updateStatus()
             } catch DriveError.notSignedIn {
                 daysLog("not signed in")
@@ -687,7 +691,17 @@ private actor DriveEngine {
                 session.needsResync = true
                 failures[name, default: 0] += 1
                 let full = "\(error)".contains("storageQuotaExceeded")
+                if full, session.manifest.uploadUrl != nil, !renewed.contains(name), let free = await api.freeBytes(),
+                   free > session.manifest.bytesTotal - session.manifest.acked + 1_000_000_000
+                {
+                    daysLog("quota error with \(free / 1_000_000_000) GB free, new session \(name)")
+                    renewed.insert(name)
+                    if restartFromFile(session) {
+                        continue loop
+                    }
+                }
                 let delay = full ? 300 : daysBackoff(failures[name] ?? 1)
+                retryAt[name] = Date().addingTimeInterval(TimeInterval(delay))
                 logger.info("drive: Retry in \(delay) seconds after \(error)")
                 daysLog("retry \(name) in \(delay)s after \(error)")
                 setStatus(full ? "Google Drive: storage is full" : "Google Drive: waiting for network, retry in \(delay) s")
