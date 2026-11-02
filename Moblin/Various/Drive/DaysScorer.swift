@@ -66,7 +66,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
 
     var calm: Bool {
         let now = CACurrentMediaTime()
-        return lock.withLock { lastActive > 0 && now - lastScored < 3 && now - lastActive > 20 } && Self.enabled
+        return lock.withLock { lastActive > 0 && now - lastScored < 3 && now - lastActive > 20 } && Self.enabled && DaysGovernor.thermalCalm
     }
 
     private func active(_ now: Double) {

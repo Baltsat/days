@@ -1077,7 +1077,7 @@ final class Media: NSObject, @unchecked Sendable {
             compressionProperties[AVVideoAverageBitRateKey] = videoBitrate
         }
         if let keyFrameInterval {
-            compressionProperties[AVVideoMaxKeyFrameIntervalDurationKey] = keyFrameInterval
+            compressionProperties[AVVideoMaxKeyFrameIntervalKey] = keyFrameInterval * 30
         }
         if videoCodec == .h265hevc, hdr {
             compressionProperties[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel
