@@ -9,6 +9,7 @@ enum WatchMessageToWatch: String {
     case audioLevel
     case preview
     case daysShot
+    case daysCameraOff
     case settings
     case isLive
     case isRecording

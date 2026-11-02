@@ -97,6 +97,7 @@ class WatchModel: NSObject, ObservableObject {
     private var latestRecordingLengthTime = ContinuousClock.now
     private var latestAudioLevelTime = ContinuousClock.now
     private var latestPreviewTime = ContinuousClock.now
+    private var daysAlarm: Timer?
     var settings = WatchSettings()
     private var latestChatMessageTime = ContinuousClock.now
     private var numberOfNormalPostsInChat = 0
@@ -292,6 +293,19 @@ class WatchModel: NSObject, ObservableObject {
         }
         preview.thermalState = thermalState
         latestThermalStateTime = .now
+    }
+
+    private func handleDaysCameraOff(_ off: Bool) {
+        preview.daysCameraOff = off
+        daysAlarm?.invalidate()
+        daysAlarm = nil
+        guard off else {
+            return
+        }
+        WKInterfaceDevice.current().play(.failure)
+        daysAlarm = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in
+            WKInterfaceDevice.current().play(.failure)
+        }
     }
 
     private func handlePreview(_ data: Any) throws {
@@ -602,6 +616,8 @@ extension WatchModel: WCSessionDelegate {
                     try self.handlePreview(data)
                 case .daysShot:
                     self.preview.daysShot = data as? String ?? ""
+                case .daysCameraOff:
+                    self.handleDaysCameraOff(data as? Bool ?? false)
                 case .audioLevel:
                     try self.handleAudioLevel(data)
                 case .isLive:

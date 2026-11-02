@@ -122,7 +122,24 @@ extension Model {
         choosePreset(DaysPreset.current.next)
     }
 
+    func daysCheckFrontCamera() {
+        guard isRecording, !daysFaceOn, getSelectedScene()?.videoSource.cameraPosition == .front,
+              let age = DaysScorer.shared.secondsSinceFace, age > 60
+        else {
+            return
+        }
+        daysLog("front camera saw no face for \(Int(age)) s, switching to back")
+        driveUploader.event(type: "camera", detail: "auto back, no face \(Int(age)) s")
+        daysFlipCamera()
+        makeToast(title: "No face for a minute, switched to the back camera")
+    }
+
     func daysFlipCamera() {
+        if daysFaceOn, DaysPip.shared.active {
+            DaysPip.shared.swapped.toggle()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            return
+        }
         guard let scene = getSelectedScene() else {
             return
         }
@@ -478,24 +495,35 @@ extension Model {
 }
 
 extension Model {
-    private func daysCameraOff(_ off: Bool?) {
+    func daysCameraOff(_ off: Bool?) {
         guard let off else {
             return
         }
-        DaysPace.setCameraOff(off && isRecording)
+        let on = off && isRecording
+        DaysPace.setCameraOff(on)
+        sendDaysCameraOffToWatch(on)
         let center = UNUserNotificationCenter.current()
-        guard off, isRecording else {
-            center.removeDeliveredNotifications(withIdentifiers: ["days-camera-off"])
+        let ids = ["days-camera-off", "days-camera-off-repeat"]
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        guard on else {
+            center.removeDeliveredNotifications(withIdentifiers: ids)
             return
         }
+        daysLog("camera off while recording, alerting")
         let content = UNMutableNotificationContent()
         content.title = "Camera is off, sound still records"
-        content.body = "iOS stops the camera while Days is in the background. Open Days and leave it on screen; it dims by itself."
+        content.body = "Unlock and open Days. Leave it on screen; it dims by itself. Never press the side button."
         content.sound = .default
-        center.add(UNNotificationRequest(identifier: "days-camera-off", content: content, trigger: nil))
+        center.add(UNNotificationRequest(identifier: ids[0], content: content, trigger: nil))
+        center.add(UNNotificationRequest(identifier: ids[1], content: content,
+                                         trigger: UNTimeIntervalNotificationTrigger(timeInterval: 60, repeats: true)))
     }
 
     func daysObserveLifecycle() {
+        if DaysFace.supported, !UserDefaults.standard.bool(forKey: "daysFaceDefaultOn") {
+            UserDefaults.standard.set(true, forKey: "daysFaceDefaultOn")
+            UserDefaults.standard.set(true, forKey: DaysFace.key)
+        }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let events: [(Notification.Name, String)] = [
             (UIApplication.protectedDataWillBecomeUnavailableNotification, "locked"),
@@ -531,6 +559,9 @@ extension Model {
     }
 
     func daysLogRecordingStart() {
+        if UIApplication.shared.applicationState != .active {
+            daysCameraOff(true)
+        }
         let recording = stream.recording
         let resolution = recording.overrideStream ? recording.resolution : stream.resolution
         let fps = recording.overrideStream ? recording.fps : stream.fps

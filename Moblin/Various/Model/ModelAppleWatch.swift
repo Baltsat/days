@@ -42,6 +42,7 @@ extension Model {
             sendThermalStateToWatch(thermalState: statusOther.thermalState)
             sendIsLiveToWatch(isLive: isLive)
             sendIsRecordingToWatch(isRecording: isRecording)
+            sendDaysCameraOffToWatch(DaysPace.isCameraOff)
             sendIsMutedToWatch(isMuteOn: audio.muted)
             sendViewerCountWatch()
             sendScoreboardPlayersToWatch()
@@ -234,6 +235,13 @@ extension Model {
             return
         }
         sendMessageToWatch(type: .preview, data: image)
+    }
+
+    func sendDaysCameraOffToWatch(_ off: Bool) {
+        guard isWatchReachable() else {
+            return
+        }
+        sendMessageToWatch(type: .daysCameraOff, data: off)
     }
 
     func sendDaysShotToWatch() {

@@ -73,6 +73,7 @@ class Preview: ObservableObject {
     @Published var workoutType = noValue
     @Published var image: UIImage?
     @Published var daysShot = ""
+    @Published var daysCameraOff = false
     @Published var showPreviewDisconnected = true
     @Published var viewerCount = noValue
     @Published var zoomX = 0.0
