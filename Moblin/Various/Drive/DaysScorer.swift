@@ -163,6 +163,9 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             if previous.count == samples.count {
                 let step = Self.diff(samples, previous)
                 bucket.motion = max(bucket.motion, step)
+                if step > 10 {
+                    active(now)
+                }
                 let fromReference = Self.diff(samples, reference)
                 if fromReference > max(6, noise * 3) {
                     changed = true
@@ -209,7 +212,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         bucket.faceHits += faceBoxes.isEmpty ? 0 : 1
         let face = faceBoxes.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0
         bucket.face = max(bucket.face, face)
-        if face >= 0.01 {
+        if face >= 0.005 {
             active(now)
         }
         bucket.human = max(bucket.human, (humans.results ?? []).map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
