@@ -111,6 +111,7 @@ final class DaysNetStatus: ObservableObject {
     @Published var kind = DaysNet.shared.current
     @Published var queueCount = 0
     @Published var queueBytes: Int64 = 0
+    @Published var rate = 0.0
     @Published var githubPending = 0
     @Published var lastSync: Date? = UserDefaults.standard.object(forKey: DaysPrefs.lastSync) as? Date
 

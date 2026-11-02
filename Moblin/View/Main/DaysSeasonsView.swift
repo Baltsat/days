@@ -421,6 +421,7 @@ struct DaysSeasonsSection: View {
     private func episodesHeader(_ n: Int) -> some View {
         HStack {
             Text("Episodes").font(rounded(20, .bold))
+            DaysUploadLine(net: daysNetStatus)
             Spacer()
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -439,6 +440,23 @@ struct DaysSeasonsSection: View {
         }
         .padding(.top, 22)
         .padding(.bottom, 6)
+    }
+}
+
+private struct DaysUploadLine: View {
+    @ObservedObject var net: DaysNetStatus
+
+    var body: some View {
+        if net.queueBytes > 0 {
+            let speed = net.rate > 1000 ? " \u{00B7} \(UInt64(net.rate).formatBytes())/s" : ""
+            let hours = net.rate > 1000 ? Double(net.queueBytes) / net.rate / 3600 : 0
+            let eta = hours <= 0 ? "" : hours < 1 ? " \u{00B7} \(Int(hours * 60)) min" : String(format: " \u{00B7} %.0f h", hours)
+            Text("\u{2191} \(UInt64(net.queueBytes).formatBytes())\(speed)\(eta)")
+                .font(rounded(12, .medium))
+                .monospacedDigit()
+                .foregroundStyle(DaysUI.muted)
+                .lineLimit(1)
+        }
     }
 }
 
@@ -500,6 +518,23 @@ private struct DaysEpisodeRow: View {
                             .foregroundStyle(DaysUI.muted)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    let total = episode.scenes.reduce(Int64(0)) { $0 + $1.angles.reduce(0) { $0 + $1.bytes } }
+                    if episode.leftBytes > 0, total > 0 {
+                        HStack(spacing: 6) {
+                            GeometryReader { geometry in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(.white.opacity(0.15))
+                                    Capsule().fill(.white.opacity(0.7))
+                                        .frame(width: geometry.size.width * CGFloat(1 - Double(episode.leftBytes) / Double(total)))
+                                }
+                            }
+                            .frame(height: 3)
+                            Text("\u{2191} \(UInt64(episode.leftBytes).formatBytes())")
+                                .font(rounded(11))
+                                .monospacedDigit()
+                                .foregroundStyle(DaysUI.muted)
+                        }
                     }
                 }
                 .foregroundStyle(.white)
