@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import SwiftUI
+import UserNotifications
 
 private let daysQuickButtons: Set<SettingsQuickButtonType> = [
     .record, .mute, .torch, .blackScreen, .lockScreen, .live,
@@ -477,7 +478,25 @@ extension Model {
 }
 
 extension Model {
+    private func daysCameraOff(_ off: Bool?) {
+        guard let off else {
+            return
+        }
+        DaysPace.setCameraOff(off && isRecording)
+        let center = UNUserNotificationCenter.current()
+        guard off, isRecording else {
+            center.removeDeliveredNotifications(withIdentifiers: ["days-camera-off"])
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "Camera is off, sound still records"
+        content.body = "iOS stops the camera while Days is in the background. Open Days and leave it on screen; it dims by itself."
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: "days-camera-off", content: content, trigger: nil))
+    }
+
     func daysObserveLifecycle() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let events: [(Notification.Name, String)] = [
             (UIApplication.protectedDataWillBecomeUnavailableNotification, "locked"),
             (UIApplication.protectedDataDidBecomeAvailableNotification, "unlocked"),
@@ -487,6 +506,9 @@ extension Model {
         for (name, detail) in events {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                 driveUploader.event(type: "app", detail: detail)
+                MainActor.assumeIsolated {
+                    self.daysCameraOff(detail == "background" ? true : detail == "active" ? false : nil)
+                }
             }
         }
     }

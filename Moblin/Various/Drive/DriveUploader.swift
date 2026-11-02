@@ -259,6 +259,8 @@ private actor DriveEngine {
     private var failures: [String: Int] = [:]
     private var retryAt: [String: Date] = [:]
     private var renewed: Set<String> = []
+    private var rateLeft: (bytes: Int64, at: Date)?
+    private var rate = 0.0
     private var workers: [String: (lane: Int, task: Task<Void, Never>)] = [:]
     private var folderTasks: [String: Task<String, Error>] = [:]
     private var inBackground = false
@@ -610,7 +612,10 @@ private actor DriveEngine {
         let eligible = sessions.values
             .filter { !$0.manifest.done && !$0.manifest.failed && !$0.manifest.bgActive && workers[$0.manifest.name] == nil }
             .filter { (retryAt[$0.manifest.name] ?? .distantPast) <= Date() }
-            .sorted { ($0.manifest.closed ? 1 : 0, $0.manifest.startMs) < ($1.manifest.closed ? 1 : 0, $1.manifest.startMs) }
+            .sorted {
+                ($0.manifest.closed ? 1 : 0, $0.manifest.bytesTotal - $0.manifest.acked, $0.manifest.startMs)
+                    < ($1.manifest.closed ? 1 : 0, $1.manifest.bytesTotal - $1.manifest.acked, $1.manifest.startMs)
+            }
         let detached = sessions.values.filter { $0.manifest.bgActive }.count
         var free = (DaysPace.live ? DaysPace.lanes : DaysBackgroundUploader.lanes) - workers.count - detached
         for session in eligible where free > 0 {
@@ -1218,6 +1223,14 @@ private actor DriveEngine {
         }
         let count = pending.count
         let bytes = max(queued, 0)
+        let now = Date()
+        if let last = rateLeft, now.timeIntervalSince(last.at) >= 5 {
+            let sent = Double(last.bytes - bytes) / now.timeIntervalSince(last.at)
+            rate = sent >= 0 ? rate * 0.7 + sent * 0.3 : rate
+            rateLeft = (bytes, now)
+        } else if rateLeft == nil {
+            rateLeft = (bytes, now)
+        }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 daysNetStatus.queueCount = count
@@ -1229,7 +1242,12 @@ private actor DriveEngine {
         }
         let background = pending.contains { $0.manifest.bgActive }
         let live = background ? "in background, " : current != nil ? "recording, " : ""
-        setStatus("Google Drive: \(live)\(pending.count) queued, \(UInt64(max(queued, 0)).formatBytes()) left")
+        var speed = ""
+        if rate > 1000 {
+            let hours = Double(bytes) / rate / 3600
+            speed = ", \(UInt64(rate).formatBytes())/s, ~" + (hours < 1 ? "\(Int(hours * 60)) min" : String(format: "%.1f h", hours))
+        }
+        setStatus("Google Drive: \(live)\(pending.count) queued, \(UInt64(bytes).formatBytes()) left\(speed)")
     }
 
     private func setStatus(_ text: String) {

@@ -9,9 +9,18 @@ final class DaysPace: @unchecked Sendable {
     private let lock = NSLock()
     private var streaming = false
     private var recording = false
+    private var cameraOff = false
 
     static var live: Bool {
         shared.lock.withLock { shared.streaming || shared.recording }
+    }
+
+    static var isCameraOff: Bool {
+        shared.lock.withLock { shared.cameraOff }
+    }
+
+    static func setCameraOff(_ value: Bool) {
+        shared.lock.withLock { shared.cameraOff = value }
     }
 
     static var isRecording: Bool {

@@ -357,8 +357,10 @@ final class Recorder: NSObject, @unchecked Sendable {
             daysLog("recorder: calm \(calm)")
             driveUploader.event(type: "calm", detail: calm ? "on" : "off")
         }
-        if calm {
-            if calmKeptAt.isValid, (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < 0.5 {
+        if calm || DaysPace.isCameraOff {
+            if calmKeptAt.isValid,
+               (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < (DaysPace.isCameraOff ? 2 : 0.5)
+            {
                 return
             }
             calmKeptAt = sampleBuffer.presentationTimeStamp
