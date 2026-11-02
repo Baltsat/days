@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 /// Season recaps and teasers from Drive _recaps/S<n>/; the cloud editor replaces them in place, so a changed
 /// md5/modifiedTime means a new cut and the cached copy is replaced.
@@ -7,6 +8,8 @@ final class DaysRecaps: ObservableObject {
     static let shared = DaysRecaps()
     @Published private(set) var recaps: [Int: URL] = [:]
     @Published private(set) var teasers: [Int: URL] = [:]
+    @Published private(set) var fresh: Int?
+    private let announcedKey = "daysRecapAnnounced"
     private let dir = URL.applicationSupportDirectory.appending(path: "Recaps")
     private let stampsKey = "daysRecapStamps"
     private var busy = false
@@ -18,6 +21,38 @@ final class DaysRecaps: ObservableObject {
             try? FileManager.default.removeItem(at: URL.applicationSupportDirectory.appending(path: "recap-S\(season).mp4"))
         }
         scan()
+        if UserDefaults.standard.array(forKey: announcedKey) == nil {
+            UserDefaults.standard.set(Array(recaps.keys), forKey: announcedKey)
+        }
+        fresh = recaps.keys.filter { !announced.contains($0) }.max()
+    }
+
+    private var announced: Set<Int> {
+        Set(UserDefaults.standard.array(forKey: announcedKey) as? [Int] ?? [])
+    }
+
+    func seen(_ season: Int) {
+        UserDefaults.standard.set(Array(announced.union([season])), forKey: announcedKey)
+        fresh = nil
+    }
+
+    private func announce(_ season: Int) {
+        guard !announced.contains(season) else {
+            return
+        }
+        fresh = season
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else {
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "Season \(season) is out"
+            content.body = "Your week, cut into an episode. Watch the trailer."
+            content.sound = .default
+            center.add(UNNotificationRequest(identifier: "days-season-\(season)", content: content, trigger: nil))
+        }
+        daysLog("recap season \(season) announced")
     }
 
     private func scan() {
@@ -92,6 +127,9 @@ final class DaysRecaps: ObservableObject {
             UserDefaults.standard.set(stamps, forKey: stampsKey)
             daysLog("recap \(name) updated \(data.count) bytes \(stamp)")
             scan()
+            if let (kind, season) = Self.parse(name), kind == "recap" {
+                announce(season)
+            }
         }
     }
 }

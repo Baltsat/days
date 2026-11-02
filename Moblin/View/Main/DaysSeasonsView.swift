@@ -268,11 +268,26 @@ struct DaysSeasonsSection: View {
         return index.mac?.life?.days.first { $0.d == day }?.pct
     }
 
+    private var freshShown: Binding<Bool> {
+        Binding(get: { recaps.fresh != nil }, set: { if !$0, let n = recaps.fresh { recaps.seen(n) } })
+    }
+
     var body: some View {
         if let season {
             let info = DaysSeasonInfo(season)
             VStack(alignment: .leading, spacing: 0) {
                 hero(info)
+                    .alert("Season \(recaps.fresh ?? 0) is out", isPresented: freshShown) {
+                        if let n = recaps.fresh, let teaser = recaps.teasers[n] {
+                            Button("Watch the trailer") { recaps.seen(n); DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { DaysPlayer.play(url: teaser) } }
+                        }
+                        if let n = recaps.fresh, let recap = recaps.recaps[n] {
+                            Button("Watch the episode") { recaps.seen(n); DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { DaysPlayer.play(url: recap) } }
+                        }
+                        Button("Later", role: .cancel) { if let n = recaps.fresh { recaps.seen(n) } }
+                    } message: {
+                        Text("Your week is cut into an episode.")
+                    }
                 header
                     .padding(.top, 16)
                 episodesHeader(season.n)
