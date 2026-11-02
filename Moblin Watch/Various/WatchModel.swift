@@ -600,6 +600,8 @@ extension WatchModel: WCSessionDelegate {
                     try self.handleChatMessage(data)
                 case .preview:
                     try self.handlePreview(data)
+                case .daysShot:
+                    self.preview.daysShot = data as? String ?? ""
                 case .audioLevel:
                     try self.handleAudioLevel(data)
                 case .isLive:

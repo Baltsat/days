@@ -702,6 +702,7 @@ extension Model {
         if frameNumber % lowFpsImageFps == 0 {
             if isWatchLocal() {
                 sendPreviewToWatch(image: image)
+                sendDaysShotToWatch()
             }
         }
         sendPreviewToRemoteControlAssistant(preview: image)

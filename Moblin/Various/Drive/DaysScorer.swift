@@ -20,6 +20,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var audioEnabled = false
     private var lastActive = 0.0
     private var lastScored = 0.0
+    private var seen: [String: Double] = [:]
+    private var dark = false
 
     private var analyzer: SNAudioStreamAnalyzer?
     private var analyzerFormat: AVAudioFormat?
@@ -67,6 +69,21 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     var calm: Bool {
         let now = CACurrentMediaTime()
         return lock.withLock { lastActive > 0 && now - lastScored < 3 && now - lastActive > 20 } && Self.enabled && DaysGovernor.thermalCalm
+    }
+
+    var shot: String {
+        if calm {
+            return "calm · 2 fps"
+        }
+        let now = CACurrentMediaTime()
+        let (seen, dark) = lock.withLock { (self.seen, self.dark) }
+        let parts = ["face", "speech", "motion"].filter { now - (seen[$0] ?? 0) < 10 } + (dark ? ["dark"] : [])
+        return parts.isEmpty ? "still" : parts.joined(separator: " · ")
+    }
+
+    private func saw(_ what: String, _ now: Double) {
+        lock.withLock { seen[what] = now }
+        active(now)
     }
 
     private func active(_ now: Double) {
@@ -159,12 +176,13 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         var changed = reference.isEmpty
         if let (luma, sharp, samples) = Self.pixels(image) {
             bucket.luma += luma
+            lock.withLock { dark = luma < 30 }
             bucket.sharp.append(sharp)
             if previous.count == samples.count {
                 let step = Self.diff(samples, previous)
                 bucket.motion = max(bucket.motion, step)
                 if step > 10 {
-                    active(now)
+                    saw("motion", now)
                 }
                 let fromReference = Self.diff(samples, reference)
                 if fromReference > max(6, noise * 3) {
@@ -213,7 +231,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         let face = faceBoxes.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0
         bucket.face = max(bucket.face, face)
         if face >= 0.005 {
-            active(now)
+            saw("face", now)
         }
         bucket.human = max(bucket.human, (humans.results ?? []).map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
         if let aesthetics {
@@ -375,7 +393,7 @@ extension DaysScorer: SNResultsObserving {
         }
         let confidence = speech.confidence
         if confidence > 0.5 {
-            active(CACurrentMediaTime())
+            saw("speech", CACurrentMediaTime())
         }
         queue.async {
             self.bucket.speech = max(self.bucket.speech, confidence)

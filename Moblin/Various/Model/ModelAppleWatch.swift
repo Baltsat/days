@@ -236,6 +236,13 @@ extension Model {
         sendMessageToWatch(type: .preview, data: image)
     }
 
+    func sendDaysShotToWatch() {
+        guard isWatchReachable() else {
+            return
+        }
+        sendMessageToWatch(type: .daysShot, data: DaysScorer.shared.shot)
+    }
+
     func sendZoomToWatch(x: Float) {
         guard isWatchReachable() else {
             return
@@ -375,6 +382,7 @@ extension Model: WCSessionDelegate {
         error _: (any Error)?
     ) {
         logger.debug("watch: \(activationState)")
+        daysLog("watch state=\(activationState.rawValue) paired=\(WCSession.default.isPaired) installed=\(WCSession.default.isWatchAppInstalled) reachable=\(WCSession.default.isReachable)")
         switch activationState {
         case .activated:
             DispatchQueue.main.async {
@@ -395,6 +403,7 @@ extension Model: WCSessionDelegate {
 
     nonisolated func sessionReachabilityDidChange(_: WCSession) {
         logger.debug("watch: Reachability changed to \(isWatchReachable())")
+        daysLog("watch reachable=\(WCSession.default.isReachable)")
         DispatchQueue.main.async {
             self.sendInitToWatch()
         }

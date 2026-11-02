@@ -72,6 +72,7 @@ class Preview: ObservableObject {
     @Published var thermalState = ProcessInfo.ThermalState.nominal
     @Published var workoutType = noValue
     @Published var image: UIImage?
+    @Published var daysShot = ""
     @Published var showPreviewDisconnected = true
     @Published var viewerCount = noValue
     @Published var zoomX = 0.0
@@ -116,6 +117,18 @@ struct PreviewView: View {
                     }
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .frame(maxWidth: .infinity)
+                }
+                if !preview.daysShot.isEmpty, !preview.showPreviewDisconnected {
+                    VStack {
+                        Text(preview.daysShot)
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .foregroundStyle(preview.daysShot.hasPrefix("calm") ? .orange : .white)
+                            .background(backgroundColor)
+                            .cornerRadius(5)
+                        Spacer()
+                    }
                 }
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
