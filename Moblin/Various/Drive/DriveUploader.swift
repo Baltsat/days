@@ -1244,9 +1244,9 @@ private actor DriveEngine {
         let count = pending.count
         let bytes = max(queued, 0)
         let now = Date()
-        if let last = rateLeft, now.timeIntervalSince(last.at) >= 5 {
+        if let last = rateLeft, now.timeIntervalSince(last.at) >= 60 {
             let sent = Double(last.bytes - bytes) / now.timeIntervalSince(last.at)
-            rate = sent >= 0 ? rate * 0.7 + sent * 0.3 : rate
+            rate = sent >= 0 ? (rate == 0 ? sent : rate * 0.5 + sent * 0.5) : rate
             rateLeft = (bytes, now)
         } else if rateLeft == nil {
             rateLeft = (bytes, now)
