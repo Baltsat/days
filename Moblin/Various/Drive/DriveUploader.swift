@@ -612,6 +612,7 @@ private actor DriveEngine {
         let eligible = sessions.values
             .filter { !$0.manifest.done && !$0.manifest.failed && !$0.manifest.bgActive && workers[$0.manifest.name] == nil }
             .filter { (retryAt[$0.manifest.name] ?? .distantPast) <= Date() }
+            .filter { !seasonOpen || lastSeason($0) }
             .sorted {
                 ($0.manifest.closed ? 1 : 0, lastWeek($0) ? 0 : 1, $0.manifest.bytesTotal - $0.manifest.acked, $0.manifest.startMs)
                     < ($1.manifest.closed ? 1 : 0, lastWeek($1) ? 0 : 1, $1.manifest.bytesTotal - $1.manifest.acked, $1.manifest.startMs)
@@ -628,6 +629,14 @@ private actor DriveEngine {
             workers[name] = (lane, Task { await self.work(session, lane: lane) })
         }
         updateStatus()
+    }
+
+    private var seasonOpen: Bool {
+        sessions.values.contains { !$0.manifest.done && !$0.manifest.failed && lastSeason($0) }
+    }
+
+    private func lastSeason(_ session: DriveSession) -> Bool {
+        session.manifest.closed && lastWeek(session)
     }
 
     private func lastWeek(_ session: DriveSession) -> Bool {
@@ -657,6 +666,10 @@ private actor DriveEngine {
                 break
             }
             if DaysPace.live, lane >= DaysPace.lanes {
+                break
+            }
+            if seasonOpen, !lastSeason(session) {
+                daysLog("pause \(name) until last season is uploaded")
                 break
             }
             do {
