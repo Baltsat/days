@@ -520,10 +520,6 @@ extension Model {
     }
 
     func daysObserveLifecycle() {
-        if DaysFace.supported, !UserDefaults.standard.bool(forKey: "daysFaceDefaultOn") {
-            UserDefaults.standard.set(true, forKey: "daysFaceDefaultOn")
-            UserDefaults.standard.set(true, forKey: DaysFace.key)
-        }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let events: [(Notification.Name, String)] = [
             (UIApplication.protectedDataWillBecomeUnavailableNotification, "locked"),
@@ -665,6 +661,19 @@ extension Model {
     /// user-req: toggling face mid-take never cuts the main take; off just stops the face file, on reuses an
     /// attached front camera or steps the take to 1080p (multi-cam has no 4K) before adding it.
     func daysSetFace(_ on: Bool) {
+        var backToFront = false
+        if let scene = getSelectedScene() {
+            if on, scene.videoSource.cameraPosition == .front {
+                scene.videoSource.cameraPosition = .back
+                DaysPip.shared.swapped = true
+                storeSettings()
+            } else if !on, DaysPip.shared.swapped {
+                scene.videoSource.cameraPosition = .front
+                DaysPip.shared.swapped = false
+                storeSettings()
+                backToFront = true
+            }
+        }
         UserDefaults.standard.set(on, forKey: DaysFace.key)
         daysFaceCooling = false
         daysLog("face camera \(on)")
@@ -676,6 +685,9 @@ extension Model {
         }
         guard on else {
             daysFacePause()
+            if backToFront {
+                sceneUpdated(attachCamera: true, updateRemoteScene: false)
+            }
             return
         }
         if let id = daysFaceAttached {

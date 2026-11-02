@@ -114,7 +114,7 @@ struct DaysPipWindow: View {
     @State private var drag = CGSize.zero
 
     private var size: CGSize {
-        portrait ? CGSize(width: 96, height: 170) : CGSize(width: 170, height: 96)
+        CGSize(width: 116, height: 116)
     }
 
     private func point(_ corner: Int) -> CGPoint {
@@ -131,10 +131,10 @@ struct DaysPipWindow: View {
                 let at = point(corner)
                 DaysPipLayer(view: pip.small)
                     .frame(width: size.width, height: size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(.white.opacity(0.35), lineWidth: 1))
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 2))
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .contentShape(Circle())
                     .position(x: at.x + drag.width, y: at.y + drag.height)
                     .gesture(DragGesture(minimumDistance: 6)
                         .onChanged { drag = $0.translation }
