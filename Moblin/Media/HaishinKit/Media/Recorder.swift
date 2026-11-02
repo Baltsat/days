@@ -77,6 +77,8 @@ final class Recorder: NSObject, @unchecked Sendable {
     private var audioConverter: AVAudioConverter?
     private var audioOutputFormat: AVAudioFormat?
     private var basePresentationTimeStamp: CMTime = .invalid
+    private var calmKeptAt: CMTime = .invalid
+    private var calm = false
     private var nextAudioPresentationTimeStamp: CMTime = .invalid
     private var isRecording: Bool = false
     private var finishing: [ObjectIdentifier: FileHandle?] = [:]
@@ -349,6 +351,17 @@ final class Recorder: NSObject, @unchecked Sendable {
             .replacePresentationTimeStamp(sampleBuffer.presentationTimeStamp - basePresentationTimeStamp)
         else {
             return
+        }
+        if DaysScorer.shared.calm != calm {
+            calm.toggle()
+            daysLog("recorder: calm \(calm)")
+            driveUploader.event(type: "calm", detail: calm ? "on" : "off")
+        }
+        if calm {
+            if calmKeptAt.isValid, (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < 0.5 {
+                return
+            }
+            calmKeptAt = sampleBuffer.presentationTimeStamp
         }
         do {
             if try !input.append(sampleBuffer) {
@@ -659,6 +672,8 @@ final class Recorder: NSObject, @unchecked Sendable {
         audioConverter = nil
         audioOutputFormat = nil
         basePresentationTimeStamp = .invalid
+        calmKeptAt = .invalid
+        calm = false
         nextAudioPresentationTimeStamp = .invalid
         fileWriterQueue.async {
             self.fileHandle = nil

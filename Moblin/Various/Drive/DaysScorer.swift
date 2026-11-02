@@ -18,6 +18,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var skipped = 0
     private var checkedAt = 0.0
     private var audioEnabled = false
+    private var lastActive = 0.0
+    private var lastScored = 0.0
 
     private var analyzer: SNAudioStreamAnalyzer?
     private var analyzerFormat: AVAudioFormat?
@@ -60,6 +62,15 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         var audio = 0.0
         var frames = 0
         var visions = 0
+    }
+
+    var calm: Bool {
+        let now = CACurrentMediaTime()
+        return lock.withLock { lastActive > 0 && now - lastScored < 3 && now - lastActive > 20 } && Self.enabled
+    }
+
+    private func active(_ now: Double) {
+        lock.withLock { lastActive = max(lastActive, now) }
     }
 
     static var enabled: Bool {
@@ -125,6 +136,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     }
 
     func reset() {
+        lock.withLock { lastActive = CACurrentMediaTime() }
         queue.async {
             self.flush(force: true)
             self.analyzer = nil
@@ -164,6 +176,10 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                 reference = samples
             }
         }
+        lock.withLock { lastScored = now }
+        if changed {
+            active(now)
+        }
         minute.pixels += CACurrentMediaTime() - t
         bucket.frames += 1
         minute.frames += 1
@@ -191,7 +207,11 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         let faceBoxes = faces.results ?? []
         bucket.faces = max(bucket.faces, faceBoxes.count)
         bucket.faceHits += faceBoxes.isEmpty ? 0 : 1
-        bucket.face = max(bucket.face, faceBoxes.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
+        let face = faceBoxes.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0
+        bucket.face = max(bucket.face, face)
+        if face >= 0.01 {
+            active(now)
+        }
         bucket.human = max(bucket.human, (humans.results ?? []).map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
         if let aesthetics {
             t = CACurrentMediaTime()
@@ -351,6 +371,9 @@ extension DaysScorer: SNResultsObserving {
             return
         }
         let confidence = speech.confidence
+        if confidence > 0.5 {
+            active(CACurrentMediaTime())
+        }
         queue.async {
             self.bucket.speech = max(self.bucket.speech, confidence)
             self.bucket.speechWindows += 1
