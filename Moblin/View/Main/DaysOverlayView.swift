@@ -662,6 +662,19 @@ final class DaysDim: ObservableObject {
     private var statusCover: UIWindow?
     var touching = false
 
+    init() {
+        for name in [UIApplication.willResignActiveNotification, UIScene.willDeactivateNotification,
+                     UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification]
+        {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let event = note.name.rawValue
+                MainActor.assumeIsolated {
+                    self?.wake()
+                }
+            }
+        }
+    }
+
     func touch() {
         lastTouch = Date()
     }
@@ -687,7 +700,15 @@ final class DaysDim: ObservableObject {
         statusCover = window
     }
 
-    func tick(active: Bool) {
+    private var lastWhy = ""
+
+    func tick(active: Bool, why: String) {
+        let idle = Int(Date().timeIntervalSince(lastTouch))
+        let state = dimmed ? "dimmed" : !active ? "off: \(why)" : touching && idle <= 30 ? "off: finger down" : "waiting"
+        if state != lastWhy {
+            lastWhy = state
+            daysLog("dim \(state) idle=\(idle)s delay=\(DaysPrefs.dimSeconds)s")
+        }
         if !active {
             if dimmed {
                 wake()
@@ -703,6 +724,9 @@ final class DaysDim: ObservableObject {
     }
 
     func wake() {
+        if dimmed {
+            daysLog("dim wake")
+        }
         if let savedBrightness {
             UIScreen.main.brightness = savedBrightness
         }
@@ -715,6 +739,8 @@ final class DaysDim: ObservableObject {
 
 @MainActor
 let daysDim = DaysDim()
+
+@MainActor private let daysDimTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
 private final class DaysTouchObserver: UIGestureRecognizer {
     private func seen(_ event: UIEvent) {
@@ -820,12 +846,15 @@ struct DaysDimView: View {
                 model.maybeEnableScreenPreview()
             }
         }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-            dim.tick(active: (model.isRecording || DaysGovernor.charging && daysNetStatus.queueCount > 0) && model.showingPanel == .none && !model.showStealthMode
-                && !DaysPrompter.shared.shown)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            dim.wake()
+        .onReceive(daysDimTimer) { _ in
+            let why = [
+                model.isRecording || DaysGovernor.charging && daysNetStatus.queueCount > 0 ? nil : "not recording",
+                model.showingPanel == .none ? nil : "panel \(model.showingPanel)",
+                model.showStealthMode ? "stealth" : nil,
+                DaysPrompter.shared.shown ? "prompter" : nil,
+                UIApplication.shared.applicationState == .background ? "app not on screen" : nil,
+            ].compactMap { $0 }
+            dim.tick(active: why.isEmpty, why: why.joined(separator: ", "))
         }
     }
 }

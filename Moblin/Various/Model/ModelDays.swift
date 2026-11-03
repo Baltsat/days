@@ -521,6 +521,11 @@ extension Model {
 
     func daysObserveLifecycle() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        if ProcessInfo.processInfo.arguments.contains("-daysTestRecord") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                self?.startRecording()
+            }
+        }
         let events: [(Notification.Name, String)] = [
             (UIApplication.protectedDataWillBecomeUnavailableNotification, "locked"),
             (UIApplication.protectedDataDidBecomeAvailableNotification, "unlocked"),
