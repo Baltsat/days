@@ -12,6 +12,10 @@ extension Model {
             return
         }
         applyDaysPendingPreset()
+        if daysCameraParked {
+            daysCameraParked = false
+            attachCamera()
+        }
         setIsRecording(value: true)
         startDriveSessionIfNeeded()
         if !resumeRecording() {

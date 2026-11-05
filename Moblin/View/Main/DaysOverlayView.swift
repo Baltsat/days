@@ -474,7 +474,6 @@ struct DaysBlackView: View {
 }
 
 @MainActor private var daysAutoStartDone = false
-@MainActor private var daysHomeShownAtLaunch = false
 
 struct DaysOverlayView: View {
     @EnvironmentObject var model: Model
@@ -580,10 +579,6 @@ struct DaysOverlayView: View {
             #endif
             model.completePendingYouTube()
             guard UserDefaults.standard.bool(forKey: DaysPrefs.autoStart), !daysAutoStartDone else {
-                if !daysHomeShownAtLaunch, !isRecording {
-                    daysHomeShownAtLaunch = true
-                    showHome = true
-                }
                 return
             }
             daysAutoStartDone = true
@@ -679,6 +674,11 @@ final class DaysDim: ObservableObject {
         lastTouch = Date()
     }
 
+    /// user-req: while Days is open the system never dims or locks the screen on its own; Days dims itself. After 10 min with no touch, iOS may lock again.
+    var keepAwake: Bool {
+        Date().timeIntervalSince(lastTouch) < 600
+    }
+
     private func coverStatusBar(_ on: Bool) {
         guard on else {
             statusCover?.isHidden = true
@@ -739,6 +739,14 @@ final class DaysDim: ObservableObject {
 
 @MainActor
 let daysDim = DaysDim()
+
+/// user-req: an idle open app costs almost nothing — while dimmed and not recording the camera is detached, like the remote-control power saver.
+@MainActor var daysCameraParked = false
+
+@MainActor private var daysScreenOnTop: Bool {
+    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.presentedViewController }
+        .contains { !$0.isBeingDismissed }
+}
 
 @MainActor private let daysDimTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -802,6 +810,8 @@ struct DaysDimView: View {
     @ObservedObject var dim: DaysDim
     @ObservedObject var recording: RecordingProvider
     @ObservedObject var drive: DriveStatus
+    @State private var keepAwake = true
+    @State private var shift = CGSize.zero
 
     var body: some View {
         ZStack {
@@ -814,7 +824,7 @@ struct DaysDimView: View {
                                      drive: drive,
                                      battery: model.battery,
                                      status: model.statusOther,
-                                     isRecording: true,
+                                     isRecording: model.isRecording,
                                      isLive: model.isLive) {}
                         Spacer()
                         DaysStatusPill(drive: drive,
@@ -822,11 +832,12 @@ struct DaysDimView: View {
                                        status: model.statusOther,
                                        isLive: model.isLive)
                     }
-                    .opacity(0.9)
+                    .opacity(0.6)
                     Spacer()
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
+                .offset(shift)
                 Color.clear
                     .contentShape(Rectangle())
                     .ignoresSafeArea()
@@ -842,19 +853,35 @@ struct DaysDimView: View {
         .onChange(of: dim.dimmed) { dimmed in
             if dimmed {
                 model.disableScreenPreview()
+                if !model.isRecording {
+                    daysCameraParked = true
+                    model.detachCamera()
+                    daysLog("dim: camera parked")
+                }
             } else {
                 model.maybeEnableScreenPreview()
+                if daysCameraParked {
+                    daysCameraParked = false
+                    model.attachCamera()
+                }
             }
         }
         .onReceive(daysDimTimer) { _ in
             let why = [
-                model.isRecording || DaysGovernor.charging && daysNetStatus.queueCount > 0 ? nil : "not recording",
                 model.showingPanel == .none ? nil : "panel \(model.showingPanel)",
                 model.showStealthMode ? "stealth" : nil,
                 DaysPrompter.shared.shown ? "prompter" : nil,
                 UIApplication.shared.applicationState == .background ? "app not on screen" : nil,
+                daysScreenOnTop ? "screen on top" : nil,
             ].compactMap { $0 }
             dim.tick(active: why.isEmpty, why: why.joined(separator: ", "))
+            if dim.keepAwake != keepAwake {
+                keepAwake = dim.keepAwake
+                model.updateScreenAutoOff()
+            }
+            if dim.dimmed, Int(Date().timeIntervalSince1970) % 60 == 0 {
+                shift = CGSize(width: .random(in: -6 ... 6), height: .random(in: 0 ... 10))
+            }
         }
     }
 }
