@@ -662,6 +662,9 @@ final class DaysIndex: ObservableObject {
         scenes.sort { $0.startMs < $1.startMs }
         let found = UserDefaults.standard.dictionary(forKey: daysFoundOnDriveKey) as? [String: String] ?? [:]
         for index in scenes.indices {
+            for angleIndex in scenes[index].angles.indices where scenes[index].angles[angleIndex].angle == "phone" && scenes[index].angles[angleIndex].driveId != nil {
+                scenes[index].angles[angleIndex].uploaded = scenes[index].angles[angleIndex].bytes
+            }
             for angleIndex in scenes[index].angles.indices where scenes[index].angles[angleIndex].angle == "phone" && scenes[index].angles[angleIndex].driveId == nil {
                 if let id = found[scenes[index].session] {
                     scenes[index].angles[angleIndex].driveId = id
