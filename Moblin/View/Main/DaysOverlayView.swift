@@ -18,6 +18,15 @@ private var daysFakeRecording: Bool {
     #endif
 }
 
+@MainActor private var daysQueueLeft: (bytes: Int64, rate: Double) {
+    #if DEBUG
+        if UserDefaults.standard.bool(forKey: "DaysFakeUpload") {
+            return (13_900_000_000, 2_100_000)
+        }
+    #endif
+    return (daysNetStatus.queueBytes, daysNetStatus.rate)
+}
+
 @MainActor private func daysUploadText(_ drive: DriveStatus) -> String? {
     guard let reason = daysUploadReason(drive: drive),
           reason == "Sign in to Google" || reason == "Drive storage is full"
@@ -674,6 +683,21 @@ final class DaysDim: ObservableObject {
         lastTouch = Date()
     }
 
+    private(set) var dimmedAt = Date()
+
+    /// user-req: on the charger the dimmed screen shows the upload like a charging animation: 20 s after dimming, then 10 s every 5 min.
+    func glowVisible(at now: Date) -> Bool {
+        let t = Int(now.timeIntervalSince(dimmedAt))
+        return t < 20 || t % 300 < 10
+    }
+
+    func setGlow(_ on: Bool) {
+        guard dimmed else {
+            return
+        }
+        UIScreen.main.brightness = on ? 0.25 : 0.02
+    }
+
     /// user-req: while Days is open the system never dims or locks the screen on its own; Days dims itself. After 10 min with no touch, iOS may lock again.
     var keepAwake: Bool {
         Date().timeIntervalSince(lastTouch) < 600
@@ -718,6 +742,7 @@ final class DaysDim: ObservableObject {
         {
             savedBrightness = UIScreen.main.brightness
             UIScreen.main.brightness = 0.02
+            dimmedAt = Date()
             dimmed = true
             coverStatusBar(true)
         }
@@ -811,6 +836,7 @@ struct DaysDimView: View {
     @ObservedObject var recording: RecordingProvider
     @ObservedObject var drive: DriveStatus
     @State private var keepAwake = true
+    @State private var glow = false
     @State private var shift = CGSize.zero
 
     var body: some View {
@@ -818,6 +844,11 @@ struct DaysDimView: View {
             if dim.dimmed {
                 Color.black
                     .ignoresSafeArea()
+                if !model.isRecording, daysQueueLeft.bytes > 0, glow {
+                    DaysUploadGlow(net: daysNetStatus, index: DaysIndex.shared)
+                        .offset(shift)
+                        .transition(.opacity)
+                }
                 VStack {
                     HStack(alignment: .top) {
                         DaysPillView(recording: recording,
@@ -879,8 +910,89 @@ struct DaysDimView: View {
                 keepAwake = dim.keepAwake
                 model.updateScreenAutoOff()
             }
+            let wantGlow = dim.dimmed && !model.isRecording && daysQueueLeft.bytes > 0 && dim.glowVisible(at: Date())
+            if wantGlow != glow {
+                withAnimation(.easeInOut(duration: 1.2)) {
+                    glow = wantGlow
+                }
+                dim.setGlow(wantGlow)
+            }
             if dim.dimmed, Int(Date().timeIntervalSince1970) % 60 == 0 {
                 shift = CGSize(width: .random(in: -6 ... 6), height: .random(in: 0 ... 10))
+            }
+        }
+    }
+}
+
+private struct DaysUploadGlow: View {
+    @ObservedObject var net: DaysNetStatus
+    @ObservedObject var index: DaysIndex
+    @State private var spin = false
+    @State private var breathe = false
+
+    private var fraction: Double {
+        let angles = index.seasons.flatMap(\.episodes).flatMap(\.scenes).flatMap(\.present).filter { $0.bytes > $0.uploaded }
+        let total = angles.reduce(Int64(0)) { $0 + $1.bytes }
+        #if DEBUG
+            if UserDefaults.standard.bool(forKey: "DaysFakeUpload") {
+                return 0.46
+            }
+        #endif
+        return total > 0 ? Double(angles.reduce(Int64(0)) { $0 + $1.uploaded }) / Double(total) : 0
+    }
+
+    private var eta: String {
+        let (left, rate) = daysQueueLeft
+        guard rate > 1000 else {
+            return "waiting for Wi-Fi"
+        }
+        let minutes = Int(Double(left) / rate / 60)
+        let time = minutes < 60 ? "\(max(minutes, 1)) min" : "\(minutes / 60) h \(minutes % 60) min"
+        return "\(UInt64(rate).formatBytes())/s \u{00B7} \(time)"
+    }
+
+    var body: some View {
+        VStack(spacing: 26) {
+            ZStack {
+                Circle().stroke(DaysUI.green.opacity(0.15), lineWidth: 14)
+                Circle()
+                    .trim(from: 0, to: max(fraction, 0.02))
+                    .stroke(AngularGradient(colors: [DaysUI.green.opacity(0.35), DaysUI.green], center: .center),
+                            style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Circle()
+                    .trim(from: 0, to: 0.08)
+                    .stroke(.white.opacity(0.8), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .padding(16)
+                    .rotationEffect(.degrees(spin ? 360 : 0))
+                VStack(spacing: 4) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 34, weight: .semibold))
+                        .offset(y: breathe ? -6 : 4)
+                    Text("\(Int(fraction * 100))%")
+                        .font(.system(size: 52, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(DaysUI.green)
+            }
+            .frame(width: 230, height: 230)
+            .scaleEffect(breathe ? 1.02 : 0.98)
+            VStack(spacing: 6) {
+                Text("\(UInt64(daysQueueLeft.bytes).formatBytes()) left to upload")
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                Text(eta)
+                    .font(.system(size: 15, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(.white)
+        }
+        .onAppear {
+            withAnimation(.linear(duration: 2.4).repeatForever(autoreverses: false)) {
+                spin = true
+            }
+            withAnimation(.easeInOut(duration: 1.6).repeatForever()) {
+                breathe = true
             }
         }
     }
