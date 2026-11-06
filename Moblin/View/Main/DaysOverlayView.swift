@@ -1,5 +1,6 @@
 import ReplayKit
 import AlertToast
+import AVKit
 import SwiftUI
 
 func daysToastStyle(titleColor: Color = .white, titleFont: Font? = nil) -> AlertToast.AlertStyle {
@@ -579,6 +580,12 @@ struct DaysOverlayView: View {
         .fullScreenCover(isPresented: $showHome) {
             DaysHomeView(index: daysIndex).environmentObject(model)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .daysCloseCovers)) { _ in
+            if showHome {
+                showHome = false
+                daysLog("dim: closed home to dim")
+            }
+        }
         .onAppear {
             daysIndex.attach(model: model)
             #if DEBUG
@@ -768,9 +775,21 @@ let daysDim = DaysDim()
 /// user-req: an idle open app costs almost nothing — while dimmed and not recording the camera is detached, like the remote-control power saver.
 @MainActor var daysCameraParked = false
 
-@MainActor private var daysScreenOnTop: Bool {
-    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.presentedViewController }
-        .contains { !$0.isBeingDismissed }
+@MainActor private var daysPlayerOnTop: Bool {
+    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.contains { root in
+        var next = root.presentedViewController
+        while let shown = next {
+            if shown is AVPlayerViewController, !shown.isBeingDismissed {
+                return true
+            }
+            next = shown.presentedViewController
+        }
+        return false
+    }
+}
+
+extension Notification.Name {
+    static let daysCloseCovers = Notification.Name("daysCloseCovers")
 }
 
 @MainActor private let daysDimTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -883,6 +902,7 @@ struct DaysDimView: View {
         .statusBarHidden(dim.dimmed)
         .onChange(of: dim.dimmed) { dimmed in
             if dimmed {
+                NotificationCenter.default.post(name: .daysCloseCovers, object: nil)
                 model.disableScreenPreview()
                 if !model.isRecording {
                     daysCameraParked = true
@@ -903,7 +923,7 @@ struct DaysDimView: View {
                 model.showStealthMode ? "stealth" : nil,
                 DaysPrompter.shared.shown ? "prompter" : nil,
                 UIApplication.shared.applicationState == .background ? "app not on screen" : nil,
-                daysScreenOnTop ? "screen on top" : nil,
+                daysPlayerOnTop ? "player on top" : nil,
             ].compactMap { $0 }
             dim.tick(active: why.isEmpty, why: why.joined(separator: ", "))
             if dim.keepAwake != keepAwake {
