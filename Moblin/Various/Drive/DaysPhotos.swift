@@ -128,6 +128,9 @@ final class DaysPhotos: @unchecked Sendable {
                 withLocalIdentifiers: [placeholder.localIdentifier],
                 options: nil
             ).firstObject
+            if album == nil {
+                daysLog("photos album fetch failed after create")
+            }
             self.lock.withLock { self.album = album }
             completion(album)
         }
@@ -135,15 +138,12 @@ final class DaysPhotos: @unchecked Sendable {
 
     private func addAsset(url: URL, stem: String) {
         ensureAlbum { album in
-            guard let album else {
-                return
-            }
             PHPhotoLibrary.shared().performChanges({ @Sendable in
                 let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
                 options.shouldMoveFile = false
                 request.addResource(with: .video, fileURL: url, options: options)
-                if let albumRequest = PHAssetCollectionChangeRequest(for: album),
+                if let album, let albumRequest = PHAssetCollectionChangeRequest(for: album),
                    let placeholder = request.placeholderForCreatedAsset
                 {
                     albumRequest.addAssets([placeholder] as NSArray)
@@ -152,7 +152,7 @@ final class DaysPhotos: @unchecked Sendable {
                 self.setPending(stem: stem, path: nil)
                 if success {
                     self.markSaved(stem)
-                    daysLog("photos saved \(url.lastPathComponent)")
+                    daysLog("photos saved \(url.lastPathComponent)\(album == nil ? " (no album)" : "")")
                 } else {
                     daysLog("photos skipped \(url.lastPathComponent) (\(error?.localizedDescription ?? "save failed"))")
                 }
