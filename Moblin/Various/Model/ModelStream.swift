@@ -1053,7 +1053,11 @@ extension Model: MediaDelegate {
         }
     }
 
-    nonisolated func mediaOnRecorderFinished() {}
+    nonisolated func mediaOnRecorderFinished() {
+        DispatchQueue.main.async {
+            self.daysRecordingFinishedWriting()
+        }
+    }
 
     nonisolated func mediaOnNoTorch() {
         DispatchQueue.main.async {

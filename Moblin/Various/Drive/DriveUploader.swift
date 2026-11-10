@@ -1100,6 +1100,7 @@ private actor DriveEngine {
                 logger.info("drive: Handed \(session.manifest.name) to the GitHub archive")
             } else {
                 try? FileManager.default.removeItem(atPath: localPath)
+                DaysPhotos.shared.retryPending()
             }
         }
         sessions[session.manifest.name] = nil

@@ -171,6 +171,7 @@ final class DaysFace: @unchecked Sendable {
             guard writer.status == .completed else {
                 return
             }
+            DaysPhotos.shared.process(url: path)
             driveUploader.requeue(name: name, startMs: daysScreenStartMs(name), path: path.path,
                                   width: Int(size.width), height: Int(size.height))
         }

@@ -633,6 +633,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             writer.finishWriting {
                 fileWriterQueue.async {
                     driveUploader.recorderStopped()
+                    self.delegate?.recorderFinished()
                     self.finishing[ObjectIdentifier(writer)] = nil
                     guard self.finishing.isEmpty else {
                         return
@@ -643,7 +644,6 @@ final class Recorder: NSObject, @unchecked Sendable {
                         self.output(data, type, report)
                     }
                 }
-                self.delegate?.recorderFinished()
             }
         } else {
             writer.cancelWriting()
