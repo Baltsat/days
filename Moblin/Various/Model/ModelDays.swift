@@ -158,7 +158,7 @@ extension Model {
     }
 
     /// user-req: Auto starts every take at 4K when cool and storage allows; heat steps it down mid-take
-    /// (daysThermalStep) before frames drop or iOS kills us.
+    /// (daysHeatDegradeStep) before frames drop or iOS kills us.
     func daysAutoPreset() {
         guard !isRecording else {
             return
@@ -210,16 +210,11 @@ extension Model {
         }
     }
 
+    /// user-req: the take never stops for heat, not even thermal critical. Only critical degrades, one
+    /// rung at a time (fps, then resolution/bitrate, then the face camera), and a rung only recovers once
+    /// the phone has stayed at fair or cooler for 3 min, so flapping near the threshold doesn't thrash it.
     func daysThermalChanged() {
         let state = statusOther.thermalState
-        let hot = state.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        if hot, !daysThermalReduced {
-            daysThermalReduced = true
-            media.setVideoStreamBitrate(bitrate: UInt32(Double(stream.bitrate) * 0.7))
-        } else if !hot, daysThermalReduced {
-            daysThermalReduced = false
-            media.setVideoStreamBitrate(bitrate: stream.bitrate)
-        }
         if daysDim.dimmed {
             disableScreenPreview()
         } else {
@@ -227,42 +222,82 @@ extension Model {
         }
         youTubeThermalChanged(state)
         daysAutoPreset()
-        daysThermalStep(state)
+        daysHeatUpdate(state)
     }
 
-    /// user-req: 4K whenever the phone can hold it; when it gets hot mid-take, step down (new file, ~1 s cut) instead of
-    /// dropping frames or crashing. Steps only go down within a take, at most one per 2 min.
-    private func daysThermalStep(_ state: ProcessInfo.ThermalState) {
-        guard isRecording, !isLive, DaysPreset.current == .auto, state.rawValue >= ProcessInfo.ThermalState.serious.rawValue,
-              Date().timeIntervalSince(daysThermalStepAt) > 120, let applied = DaysQuality.shared.applied
-        else {
+    func daysHeatUpdate(_ state: ProcessInfo.ThermalState) {
+        guard isRecording, !isLive else {
             return
         }
-        if daysFaceOn {
-            daysThermalStepAt = Date()
+        guard state.rawValue > ProcessInfo.ThermalState.fair.rawValue else {
+            if daysHeatCoolSince == nil {
+                daysHeatCoolSince = Date()
+            } else if Date().timeIntervalSince(daysHeatCoolSince!) > 180 {
+                daysHeatRecoverStep()
+                daysHeatCoolSince = Date()
+            }
+            return
+        }
+        daysHeatCoolSince = nil
+        guard state == .critical, Date().timeIntervalSince(daysHeatStepAt) > 30 else {
+            return
+        }
+        daysHeatDegradeStep(state)
+    }
+
+    private func daysHeatDegradeStep(_ state: ProcessInfo.ThermalState) {
+        if !daysHeatFpsReduced {
+            daysHeatStepAt = Date()
+            daysHeatFpsReduced = true
+            daysHeatOriginalFps = stream.fps
+            let lower = max(15, stream.fps / 2)
+            daysLog("heat: fps \(stream.fps) -> \(lower) thermal=\(state.rawValue)")
+            setStreamFps(fps: lower)
+        } else if !daysHeatQualityReduced, let applied = DaysQuality.shared.applied, applied != .allDay {
+            daysHeatStepAt = Date()
+            daysHeatQualityReduced = true
+            let sameResolution = applied.values.resolution == DaysPreset.allDay.values.resolution
+            DaysQuality.shared.applied = .allDay
+            DaysQuality.shared.reason = "hot"
+            daysLog("heat: quality \(applied.short) -> \(DaysPreset.allDay.short) thermal=\(state.rawValue)")
+            daysApplyPreset(.allDay, reload: false)
+            if daysHeatFpsReduced {
+                daysHeatOriginalFps = stream.fps
+            }
+            let fps = daysHeatFpsReduced ? max(15, stream.fps / 2) : nil
+            if sameResolution {
+                setStreamFps(fps: fps)
+            } else {
+                daysRollResolution { if let fps { self.setStreamFps(fps: fps) } }
+            }
+        } else if !daysHeatFaceOff, daysFaceOn {
+            daysHeatStepAt = Date()
+            daysHeatFaceOff = true
             daysFaceCooling = true
-            daysLog("face camera off mid-take thermal=\(state.rawValue)")
+            daysLog("heat: face camera off thermal=\(state.rawValue)")
             driveUploader.event(type: "face", detail: "{\"on\":false,\"thermal\":\(state.rawValue)}")
             daysFacePause()
-            return
         }
-        let target: DaysPreset
-        switch applied {
-        case .max, .smooth:
-            target = .allDay
-        default:
-            return
+    }
+
+    private func daysHeatRecoverStep() {
+        if daysHeatFaceOff {
+            daysHeatFaceOff = false
+            daysFaceCooling = false
+            daysLog("heat: recovered, face camera resuming")
+            if DaysFace.wanted {
+                daysSetFace(true)
+            }
+        } else if daysHeatFpsReduced {
+            daysHeatFpsReduced = false
+            if let original = daysHeatOriginalFps {
+                daysLog("heat: recovered, fps restored to \(original)")
+                setStreamFps(fps: original)
+            }
+            daysHeatOriginalFps = nil
         }
-        daysThermalStepAt = Date()
-        DaysQuality.shared.applied = target
-        DaysQuality.shared.reason = "hot"
-        daysLog("quality step \(applied.short) -> \(target.short) mid-take thermal=\(state.rawValue)")
-        daysApplyPreset(target, reload: false)
-        if applied.values.resolution == target.values.resolution {
-            setStreamFps()
-            return
-        }
-        daysRollResolution()
+        // Resolution/bitrate step (daysHeatQualityReduced) stays down for the rest of the take, like any
+        // other mid-take quality step: it only gets picked fresh by daysAutoPreset() on the next take.
     }
 
     /// user-req: no lost footage on a mid-take quality change; the camera keeps running at its format, only the
@@ -291,6 +326,12 @@ extension Model {
     }
 
     func daysTakeEnded() {
+        daysHeatStepAt = .distantPast
+        daysHeatCoolSince = nil
+        daysHeatFpsReduced = false
+        daysHeatQualityReduced = false
+        daysHeatFaceOff = false
+        daysHeatOriginalFps = nil
         guard daysCameraStale else {
             return
         }
@@ -301,9 +342,12 @@ extension Model {
 
 @MainActor private var daysCameraStale = false
 
-@MainActor private var daysThermalStepAt = Date.distantPast
-
-@MainActor private var daysThermalReduced = false
+@MainActor private var daysHeatStepAt = Date.distantPast
+@MainActor private var daysHeatCoolSince: Date?
+@MainActor private var daysHeatFpsReduced = false
+@MainActor private var daysHeatQualityReduced = false
+@MainActor private var daysHeatFaceOff = false
+@MainActor private var daysHeatOriginalFps: Int?
 
 /// user-req: A12/A13 phones (XS, XR, 11) heat up fast at 4K; already hot at Cut, they start the next take at 1080p30.
 private let daysOldChip: Bool = {
@@ -643,7 +687,7 @@ extension Model {
             }
             daysClipActive = false
             daysLog("clip stop \(String(format: "%.1f", Date().timeIntervalSince(daysClipAt)))s")
-            self.stopRecording()
+            self.stopRecording(reason: "clip end")
             DaysQuality.shared.applied = nil
             self.daysAutoPreset()
         }

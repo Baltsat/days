@@ -24,7 +24,7 @@ struct StopRecordingIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        model.stopRecording()
+        model.stopRecording(reason: "siri intent")
         return .result()
     }
 

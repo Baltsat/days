@@ -128,8 +128,8 @@ extension Model {
         macrosEventOccurred(MacroEvent(event: .end))
         streamTotalBytes += UInt64(media.streamTotal())
         streaming = false
-        if stream.recording.autoStopRecording {
-            stopRecording()
+        if stream.recording.autoStopRecording, !daysQuietStop {
+            stopRecording(reason: "auto-stop on stream stop")
         }
         if stopObsStreamIfEnabled, stream.obsAutoStopStream {
             obsStopStream()
@@ -379,7 +379,11 @@ extension Model {
         ])
         setAudioGain(gainDb: database.audio.gainDb)
         updateMicDelay()
-        startRecorderIfNeeded()
+        if isRecording {
+            daysRestartRecorder(attachCamera: false)
+        } else {
+            startRecorderIfNeeded()
+        }
         reloadConnections()
         resetChat()
         reloadLocation()

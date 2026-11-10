@@ -829,7 +829,7 @@ extension Model: RemoteControlStreamerDelegate {
         if on {
             startRecording()
         } else {
-            stopRecording()
+            stopRecording(reason: "remote control")
         }
     }
 

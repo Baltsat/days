@@ -447,7 +447,7 @@ extension Model {
         if action.record {
             startRecording()
         } else {
-            stopRecording()
+            stopRecording(reason: "macro")
         }
         return true
     }

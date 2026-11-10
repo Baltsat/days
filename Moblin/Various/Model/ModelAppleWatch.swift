@@ -483,7 +483,7 @@ extension Model: WCSessionDelegate {
                 if value {
                     self.startRecording()
                 } else {
-                    self.stopRecording()
+                    self.stopRecording(reason: "watch")
                 }
             }
         }
