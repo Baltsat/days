@@ -1262,6 +1262,9 @@ final class Model: NSObject, ObservableObject {
         setupStreamDeck()
         setSelectedStreamDeck()
         startStreamIfAutoGoLive()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.daysResumeTakeIfArmed()
+        }
     }
 
     func reloadIngests() {
@@ -1928,6 +1931,7 @@ final class Model: NSObject, ObservableObject {
         writeFileLogToFile()
         driveRecordDeviceSample()
         driveRecordWeather()
+        daysHeatUpdate(statusOther.thermalState)
     }
 
     func stopPeriodicTimers(keepChatRunning: Bool, keepBatteryLevelRunning: Bool) {
@@ -1950,7 +1954,8 @@ final class Model: NSObject, ObservableObject {
         }
         if available < 1_000_000_000 {
             stopRecording(toastTitle: String(localized: "‼️ Low on disk. Stopping recording. ‼️"),
-                          toastSubTitle: String(localized: "Please delete recordings and other big files"))
+                          toastSubTitle: String(localized: "Please delete recordings and other big files"),
+                          reason: "low disk")
         } else if available < 2_000_000_000 {
             makeToast(
                 title: String(localized: "⚠️ Low on disk ⚠️"),

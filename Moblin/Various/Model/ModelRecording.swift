@@ -6,7 +6,17 @@ class RecordingProvider: ObservableObject {
     @Published var length = noValue
 }
 
+private let daysTakeArmedKey = "daysTakeArmed"
+
 extension Model {
+    func daysResumeTakeIfArmed() {
+        guard UserDefaults.standard.bool(forKey: daysTakeArmedKey) else {
+            return
+        }
+        daysLog("resume after kill")
+        startRecording()
+    }
+
     func startRecording() {
         guard !isChatPhone() else {
             return
@@ -27,8 +37,10 @@ extension Model {
             }
             setIsRecording(value: false)
             driveUploader.disarm()
+            UserDefaults.standard.set(false, forKey: daysTakeArmedKey)
             return
         }
+        UserDefaults.standard.set(true, forKey: daysTakeArmedKey)
         macrosEventOccurred(MacroEvent(event: .startRecording))
         DaysPlace.shared.takeStarted()
         DaysTake.shared.begin()
@@ -39,10 +51,13 @@ extension Model {
         startYouTubeIfPossible()
     }
 
-    func stopRecording(toastTitle: String? = nil, toastSubTitle: String? = nil) {
+    func stopRecording(toastTitle: String? = nil, toastSubTitle: String? = nil,
+                       reason: String = "user", file: String = #fileID, line: Int = #line) {
         guard isRecording else {
             return
         }
+        daysLog("stop: \(reason) from \(file):\(line)")
+        UserDefaults.standard.set(false, forKey: daysTakeArmedKey)
         macrosEventOccurred(MacroEvent(event: .stopRecording))
         daysNextAttempt = 1
         DaysPlace.shared.takeStopped()
@@ -114,14 +129,9 @@ extension Model {
             switch attempt {
             case 1:
                 self.reloadAudioSession()
-            case 2, 3, 4:
+            default:
                 daysNextAttempt = attempt + 1
                 self.daysRestartRecorder(attachCamera: attempt >= 3)
-                return
-            default:
-                daysLog("recorder: gave up after \(attempt) attempts")
-                self.stopRecording(toastTitle: String(localized: "Recording failed"),
-                                   toastSubTitle: String(localized: "Camera or mic is busy. Tap record again."))
                 return
             }
             self.daysWatchRecorder(attempt: attempt + 1)
