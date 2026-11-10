@@ -82,6 +82,7 @@ class SampleHandler: RPBroadcastSampleHandler {
     private var dir: URL?
     private var segment: Segment?
     private let sampleBufferSender = SampleBufferSender()
+    private var lastPreviewAt = 0.0
 
     override func broadcastStarted(withSetupInfo _: [String: NSObject]?) {
         sampleBufferSender.start(appGroup: moblinAppGroup)
@@ -112,7 +113,11 @@ class SampleHandler: RPBroadcastSampleHandler {
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with type: RPSampleBufferType) {
         if type == .video {
-            sampleBufferSender.send(sampleBuffer, type)
+            let t = sampleBuffer.presentationTimeStamp.seconds
+            if t - lastPreviewAt >= 0.5 {
+                lastPreviewAt = t
+                sampleBufferSender.send(sampleBuffer, type)
+            }
         }
         lock.withLock {
             autoreleasepool {
