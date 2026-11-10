@@ -14,6 +14,10 @@ final class DaysPip: ObservableObject {
         didSet { sync() }
     }
 
+    @Published var screenSharing = false {
+        didSet { sync() }
+    }
+
     @Published var live = false
     var visible = true {
         didSet { sync() }
@@ -22,17 +26,32 @@ final class DaysPip: ObservableObject {
     let small = PreviewView()
     let big = PreviewView()
 
+    func screenShareStarted() {
+        guard !screenSharing else {
+            return
+        }
+        screenSharing = true
+        live = true
+    }
+
+    func screenShareStopped() {
+        screenSharing = false
+    }
+
     private func sync() {
         let on = active && visible
-        if !active {
+        if !active, !screenSharing {
             live = false
         }
         small.layer.flushAndRemoveImage()
         big.layer.flushAndRemoveImage()
         let mirror = CGAffineTransform(scaleX: -1, y: 1)
-        small.layer.setAffineTransform(swapped ? .identity : mirror)
+        small.layer.setAffineTransform(screenSharing || swapped ? .identity : mirror)
         big.layer.setAffineTransform(swapped ? mirror : .identity)
-        daysPipFeed.set(face: on ? (swapped ? big : small) : nil, scene: on && swapped ? small : nil)
+        let faceView: PreviewView? = swapped ? big : (screenSharing ? nil : small)
+        let sceneView: PreviewView? = swapped && !screenSharing ? small : nil
+        daysPipFeed.set(face: on ? faceView : nil, scene: on ? sceneView : nil)
+        daysPipFeed.setShare(screenSharing && visible ? small : nil)
     }
 }
 
@@ -40,6 +59,7 @@ final class DaysPipFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var face: PreviewView?
     private var scene: PreviewView?
+    private var share: PreviewView?
     private var seen = false
 
     func set(face: PreviewView?, scene: PreviewView?) {
@@ -48,6 +68,18 @@ final class DaysPipFeed: @unchecked Sendable {
             self.scene = scene
             seen = false
         }
+    }
+
+    func setShare(_ view: PreviewView?) {
+        lock.withLock { share = view }
+    }
+
+    func share(_ buffer: CMSampleBuffer) {
+        guard let view = lock.withLock({ share }) else {
+            return
+        }
+        buffer.setAttachmentDisplayImmediately()
+        view.enqueue(buffer, isFirstAfterAttach: false)
     }
 
     func face(_ buffer: CMSampleBuffer) {
@@ -127,7 +159,7 @@ struct DaysPipWindow: View {
 
     var body: some View {
         ZStack {
-            if pip.active, pip.live {
+            if pip.active || pip.screenSharing, pip.live {
                 let at = point(corner)
                 DaysPipLayer(view: pip.small)
                     .frame(width: size.width, height: size.height)

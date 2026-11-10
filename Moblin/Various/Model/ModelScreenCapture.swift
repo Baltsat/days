@@ -94,12 +94,14 @@ extension Model: SampleBufferReceiverDelegate {
     nonisolated func senderConnected() {
         DispatchQueue.main.async {
             self.handleScreenCaptureStarted(latency: screenRecordingLatency)
+            DaysPip.shared.screenShareStarted()
         }
     }
 
     nonisolated func senderDisconnected() {
         DispatchQueue.main.async {
             self.handleScreenCaptureStopped()
+            DaysPip.shared.screenShareStopped()
         }
     }
 
@@ -107,6 +109,7 @@ extension Model: SampleBufferReceiverDelegate {
         switch type {
         case .video:
             media.appendBufferedVideoSampleBuffer(cameraId: screenCaptureCameraId, sampleBuffer: sampleBuffer)
+            daysPipFeed.share(sampleBuffer)
         default:
             break
         }

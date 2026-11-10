@@ -81,8 +81,10 @@ class SampleHandler: RPBroadcastSampleHandler {
     private let lock = NSLock()
     private var dir: URL?
     private var segment: Segment?
+    private let sampleBufferSender = SampleBufferSender()
 
     override func broadcastStarted(withSetupInfo _: [String: NSObject]?) {
+        sampleBufferSender.start(appGroup: moblinAppGroup)
         guard let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: moblinAppGroup) else {
             return
         }
@@ -96,6 +98,7 @@ class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func broadcastFinished() {
+        sampleBufferSender.stop()
         guard let segment = lock.withLock({ () -> Segment? in
             defer { self.segment = nil }
             return self.segment
@@ -108,6 +111,9 @@ class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with type: RPSampleBufferType) {
+        if type == .video {
+            sampleBufferSender.send(sampleBuffer, type)
+        }
         lock.withLock {
             autoreleasepool {
                 append(sampleBuffer, type)
