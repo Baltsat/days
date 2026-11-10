@@ -163,9 +163,15 @@ extension Model {
             return
         }
         if forceStop || (!isRecording && !stream.replay.enabled) {
+            daysLastRecordingUrl = currentRecording?.url()
             media.stopRecording()
             isRecorderRecording = false
         }
+    }
+
+    func daysRecordingFinishedWriting() {
+        DaysPhotos.shared.process(url: daysLastRecordingUrl)
+        daysLastRecordingUrl = nil
     }
 
     func updateRecordingLength(now: Date) {

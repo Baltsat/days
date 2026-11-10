@@ -261,9 +261,13 @@ private struct DaysUploadSection: View {
     @AppStorage(DaysPrefs.wifiOnly) private var wifiOnly = true
     @AppStorage(DaysPrefs.youTubeEnabled) private var youTube = true
     @AppStorage(DaysPrefs.youTubeCellular) private var youTubeCellular = false
+    @AppStorage(DaysPrefs.savePhotos) private var savePhotos = true
 
     var body: some View {
         Section {
+            Toggle(isOn: $savePhotos) {
+                Label("Save takes to Photos", systemImage: "photo.on.rectangle")
+            }
             Toggle(isOn: $recording.uploadToDrive) {
                 Label("Upload to Google Drive", systemImage: "externaldrive")
             }

@@ -572,6 +572,7 @@ final class Model: NSObject, ObservableObject {
     var streamStartTime: ContinuousClock.Instant?
     var isRecorderRecording = false
     var currentRecording: Recording?
+    var daysLastRecordingUrl: URL?
     let recording = RecordingProvider()
     var streamUptime = StreamUptimeProvider()
     let audio = AudioProvider()
@@ -1134,6 +1135,7 @@ final class Model: NSObject, ObservableObject {
         startPeriodicTimers()
         setupThermalState()
         driveUploader.resume()
+        DaysPhotos.shared.retryPending()
         setupMacStatusItem()
         removeUnusedImages()
         removeUnusedAlertMedias()
