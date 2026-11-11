@@ -123,7 +123,13 @@ extension Model {
     }
 
     func daysCheckFrontCamera() {
-        guard isRecording, !daysFaceOn, getSelectedScene()?.videoSource.cameraPosition == .front,
+        let position = getSelectedScene()?.videoSource.cameraPosition
+        if position != daysCheckedPosition {
+            daysCheckedPosition = position
+            DaysScorer.shared.restartFaceClock()
+            return
+        }
+        guard isRecording, !daysFaceOn, position == .front,
               let age = DaysScorer.shared.secondsSinceFace, age > 60
         else {
             return
@@ -762,3 +768,5 @@ extension Model {
         daysCameraStale = true
     }
 }
+
+@MainActor private var daysCheckedPosition: SettingsSceneCameraPosition?
