@@ -359,7 +359,7 @@ final class Recorder: NSObject, @unchecked Sendable {
         }
         if calm || DaysPace.isCameraOff {
             if calmKeptAt.isValid,
-               (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < (DaysPace.isCameraOff ? 2 : 0.5)
+               (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < (DaysScorer.shared.deepCalm ? 5 : DaysPace.isCameraOff ? 2 : 0.5)
             {
                 return
             }
