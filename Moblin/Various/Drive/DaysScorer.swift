@@ -231,7 +231,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         if !DaysGovernor.thermalCalm {
             bucket.hot = true
         }
-        guard DaysGovernor.thermalCalm, changed && now - lastVision >= 2 || now - lastVision >= 15 else {
+        guard DaysGovernor.thermalCalm ? changed && now - lastVision >= 2 || now - lastVision >= 15 : now - lastVision >= 30 else {
             flush(force: false)
             return
         }
@@ -302,9 +302,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             let rms = 10 * log10(max(sum / Float(max(pcm.frameLength, 1)), 1e-12))
             bucket.rms = max(bucket.rms, rms)
         }
-        if DaysGovernor.thermalCalm {
-            analyzer?.analyze(pcm, atAudioFramePosition: audioFrames)
-        }
+        analyzer?.analyze(pcm, atAudioFramePosition: audioFrames)
         audioFrames += AVAudioFramePosition(pcm.frameLength)
         minute.audio += CACurrentMediaTime() - t
     }
