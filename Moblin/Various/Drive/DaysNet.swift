@@ -11,7 +11,7 @@ enum DaysPrefs {
     static let torchDefault = "daysTorchDefault"
     static let dimDelay = "daysDimDelay"
     static let lastSync = "daysLastSync"
-    static let savePhotos = "daysSavePhotos"
+    static let savePhotos = "daysSavePhotos2"
 
     static func bool(_ key: String, _ fallback: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? fallback
@@ -26,7 +26,7 @@ enum DaysPrefs {
     }
 
     static var isSavePhotos: Bool {
-        bool(savePhotos, true)
+        bool(savePhotos, false)
     }
 
     static var dimSeconds: Int {

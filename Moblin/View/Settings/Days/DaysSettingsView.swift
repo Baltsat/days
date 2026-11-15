@@ -261,7 +261,7 @@ private struct DaysUploadSection: View {
     @AppStorage(DaysPrefs.wifiOnly) private var wifiOnly = true
     @AppStorage(DaysPrefs.youTubeEnabled) private var youTube = true
     @AppStorage(DaysPrefs.youTubeCellular) private var youTubeCellular = false
-    @AppStorage(DaysPrefs.savePhotos) private var savePhotos = true
+    @AppStorage(DaysPrefs.savePhotos) private var savePhotos = false
 
     var body: some View {
         Section {
