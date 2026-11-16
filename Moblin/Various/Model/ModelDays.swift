@@ -122,24 +122,6 @@ extension Model {
         choosePreset(DaysPreset.current.next)
     }
 
-    func daysCheckFrontCamera() {
-        let position = getSelectedScene()?.videoSource.cameraPosition
-        if position != daysCheckedPosition {
-            daysCheckedPosition = position
-            DaysScorer.shared.restartFaceClock()
-            return
-        }
-        guard isRecording, !daysFaceOn, position == .front,
-              let age = DaysScorer.shared.secondsSinceFace, age > 60
-        else {
-            return
-        }
-        daysLog("front camera saw no face for \(Int(age)) s, switching to back")
-        driveUploader.event(type: "camera", detail: "auto back, no face \(Int(age)) s")
-        daysFlipCamera()
-        makeToast(title: "No face for a minute, switched to the back camera")
-    }
-
     func daysFlipCamera() {
         if daysFaceOn, DaysPip.shared.active {
             DaysPip.shared.swapped.toggle()
@@ -769,4 +751,3 @@ extension Model {
     }
 }
 
-@MainActor private var daysCheckedPosition: SettingsSceneCameraPosition?

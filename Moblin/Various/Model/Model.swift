@@ -1909,7 +1909,6 @@ final class Model: NSObject, ObservableObject {
 
     private func handle10sTimer() {
         let monotonicNow = ContinuousClock.now
-        daysCheckFrontCamera()
         media.logStatistics()
         updateObsStatus()
         updateRemoteControlStatus()

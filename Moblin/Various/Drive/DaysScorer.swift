@@ -20,8 +20,6 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var audioEnabled = false
     private var lastActive = 0.0
     private var lastScored = 0.0
-    private var resetAt = 0.0
-    private var visionAt = 0.0
     private var seen: [String: Double] = [:]
     private var dark = false
 
@@ -86,16 +84,6 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         let (seen, dark) = lock.withLock { (self.seen, self.dark) }
         let parts = ["face", "speech", "motion"].filter { now - (seen[$0] ?? 0) < 10 } + (dark ? ["dark"] : [])
         return parts.isEmpty ? "still" : parts.joined(separator: " · ")
-    }
-
-    var secondsSinceFace: Double? {
-        let now = CACurrentMediaTime()
-        return lock.withLock {
-            guard now - lastScored < 3, resetAt > 0, now - visionAt < 20 else {
-                return nil
-            }
-            return now - max(seen["face"] ?? 0, resetAt)
-        }
     }
 
     private func saw(_ what: String, _ now: Double) {
@@ -169,14 +157,9 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         }
     }
 
-    func restartFaceClock() {
-        lock.withLock { resetAt = CACurrentMediaTime() }
-    }
-
     func reset() {
         lock.withLock {
             lastActive = CACurrentMediaTime()
-            resetAt = lastActive
         }
         queue.async {
             self.flush(force: true)
@@ -247,7 +230,6 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         }
         try? VNImageRequestHandler(cvPixelBuffer: image, options: [:]).perform(requests)
         minute.vision += CACurrentMediaTime() - t
-        lock.withLock { visionAt = now }
         minute.visions += 1
         bucket.visions += 1
         let faceBoxes = faces.results ?? []
