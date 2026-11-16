@@ -729,7 +729,7 @@ extension Model {
         }
         if let id = daysFaceAttached {
             DaysFace.shared.use(camera: id)
-            DaysPip.shared.active = true
+            DaysPip.shared.face(attached: true)
             return
         }
         let applied = DaysQuality.shared.applied ?? .allDay
@@ -746,7 +746,7 @@ extension Model {
 
     private func daysFacePause() {
         DaysFace.shared.use(camera: nil)
-        DaysPip.shared.active = false
+        DaysPip.shared.face(attached: false)
         daysCameraStale = true
     }
 }

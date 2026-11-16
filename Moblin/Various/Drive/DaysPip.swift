@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 final class DaysPip: ObservableObject {
     static let shared = DaysPip()
-    @Published var active = false {
+    @Published private(set) var active = false {
         didSet { sync() }
     }
 
@@ -14,17 +14,31 @@ final class DaysPip: ObservableObject {
         didSet { sync() }
     }
 
-    @Published var screenSharing = false {
+    @Published private(set) var screenSharing = false {
         didSet { sync() }
     }
 
-    @Published var live = false
+    @Published private(set) var live = false
     var visible = true {
         didSet { sync() }
     }
 
     let small = PreviewView()
     let big = PreviewView()
+
+    func face(attached: Bool) {
+        guard active != attached else {
+            return
+        }
+        active = attached
+        if !attached, !screenSharing {
+            live = false
+        }
+    }
+
+    func faceDelivered() {
+        live = active
+    }
 
     func screenShareStarted() {
         guard !screenSharing else {
@@ -35,14 +49,17 @@ final class DaysPip: ObservableObject {
     }
 
     func screenShareStopped() {
+        guard screenSharing else {
+            return
+        }
         screenSharing = false
+        if !active {
+            live = false
+        }
     }
 
     private func sync() {
         let on = active && visible
-        if !active, !screenSharing {
-            live = false
-        }
         small.layer.flushAndRemoveImage()
         big.layer.flushAndRemoveImage()
         let mirror = CGAffineTransform(scaleX: -1, y: 1)
@@ -94,7 +111,7 @@ final class DaysPipFeed: @unchecked Sendable {
         if first {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    DaysPip.shared.live = DaysPip.shared.active
+                    DaysPip.shared.faceDelivered()
                 }
             }
         }
@@ -140,6 +157,7 @@ struct DaysPipBigView: View {
 struct DaysPipWindow: View {
     @ObservedObject var pip = DaysPip.shared
     @ObservedObject var dim: DaysDim
+    let model: Model
     let screen: CGSize
     let portrait: Bool
     @AppStorage("daysPipCorner") private var corner = 1
@@ -173,6 +191,18 @@ struct DaysPipWindow: View {
                         .onEnded { value in
                             let end = CGPoint(x: at.x + value.predictedEndTranslation.width,
                                               y: at.y + value.predictedEndTranslation.height)
+                            /// user-req: a fling past the screen edge closes the bubble instead of snapping.
+                            let off = end.x < -60 || end.y < -60 || end.x > screen.width + 60 || end.y > screen.height + 60
+                            if off {
+                                drag = .zero
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                if pip.screenSharing {
+                                    pip.screenShareStopped()
+                                } else {
+                                    model.daysSetFace(false)
+                                }
+                                return
+                            }
                             let next = (0 ..< 4).min {
                                 hypot(point($0).x - end.x, point($0).y - end.y) < hypot(point($1).x - end.x, point($1).y - end.y)
                             } ?? corner

@@ -567,7 +567,7 @@ struct DaysOverlayView: View {
                 DaysPipBigView()
                 DaysPrompterOverlay(screen: geometry.size, recording: rec)
                 content(portrait: geometry.size.height >= geometry.size.width)
-                DaysPipWindow(dim: daysDim, screen: geometry.size, portrait: geometry.size.height >= geometry.size.width)
+                DaysPipWindow(dim: daysDim, model: model, screen: geometry.size, portrait: geometry.size.height >= geometry.size.width)
             }
         }
         .onChange(of: isRecording) { recording in

@@ -2975,7 +2975,7 @@ final class Model: NSObject, ObservableObject {
         let devices = getBuiltinCameraDevices(scene: scene, sceneDevice: cameraDevice)
         daysFaceAttached = daysFaceDevice(sceneDevice: cameraDevice)?.id
         DaysFace.shared.use(camera: daysFaceAttached)
-        DaysPip.shared.active = daysFaceAttached != nil
+        DaysPip.shared.face(attached: daysFaceAttached != nil)
         let showCameraPreview = updateShowCameraPreview()
         let attachCameraPreview = showCameraPreview || database.alwaysAttachCameraPreview
         if attachCameraPreview {
