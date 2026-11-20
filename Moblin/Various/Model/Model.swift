@@ -1956,7 +1956,7 @@ final class Model: NSObject, ObservableObject {
         if available < 1_000_000_000 {
             stopRecording(toastTitle: String(localized: "‼️ Low on disk. Stopping recording. ‼️"),
                           toastSubTitle: String(localized: "Please delete recordings and other big files"),
-                          reason: "low disk")
+                          reason: "low disk important=\(available >> 20) MB free=\(((try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())[.systemFreeSize]) as? UInt64 ?? 0) >> 20) MB")
         } else if available < 2_000_000_000 {
             makeToast(
                 title: String(localized: "⚠️ Low on disk ⚠️"),
