@@ -457,6 +457,7 @@ private actor DriveEngine {
             return false
         }
         try? FileManager.default.removeItem(at: remainderUrl(session))
+        dropRecordedParts(session)
         session.manifest.fromFile = true
         session.manifest.bytesTotal = local.size
         session.manifest.uploadUrl = nil
@@ -532,6 +533,9 @@ private actor DriveEngine {
                 session.manifest.endMs = nowMs()
                 session.manifest.bytesTotal = Int64(session.tailIndex * drivePartSize + tailSize)
                 session.save()
+            }
+            if session.manifest.fromFile, localFile(session.manifest)?.size == session.manifest.bytesTotal {
+                dropRecordedParts(session)
             }
             sessions[name] = session
             daysLog("recovered \(name) acked=\(manifest.acked)/\(manifest.bytesTotal) closed=\(manifest.closed)")
@@ -857,8 +861,17 @@ private actor DriveEngine {
         session.dir.appending(component: "remainder.bin")
     }
 
+    /// user-req: once a take uploads from its finished mp4, the raw parts are a second copy of it; they filled the XS.
+    private func dropRecordedParts(_ session: DriveSession) {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: session.dir.path)) ?? []
+        for name in files where name.hasPrefix("part-") || name.hasPrefix("tail-") || name == "trim.tmp" {
+            try? FileManager.default.removeItem(at: session.dir.appending(component: name))
+        }
+    }
+
     private func clearRemainder(_ session: DriveSession) {
         try? FileManager.default.removeItem(at: remainderUrl(session))
+        try? FileManager.default.removeItem(at: session.dir.appending(component: "trim.tmp"))
         session.manifest.remStart = nil
         session.manifest.remEnd = nil
         session.manifest.remReady = false
@@ -871,8 +884,12 @@ private actor DriveEngine {
         return values?.volumeAvailableCapacityForImportantUsage ?? 0
     }
 
+    private var detachedRoom: Int64 {
+        min(freeBytes() - driveDetachedReserveBytes, driveDetachedMaxBytes)
+    }
+
     private func detachedEnd(acked: Int64, total: Int64) -> Int64 {
-        let room = min(max(freeBytes() - driveDetachedReserveBytes, driveGroupBytes), driveDetachedMaxBytes)
+        let room = detachedRoom
         if total - acked <= room {
             return total
         }
@@ -881,7 +898,7 @@ private actor DriveEngine {
 
     private func startBackground(_ session: DriveSession, uploadUrl: String, lane: Int) async throws -> Bool {
         let manifest = session.manifest
-        guard manifest.bytesTotal > manifest.acked, freeBytes() > driveMinFreeBytes else {
+        guard manifest.bytesTotal > manifest.acked, detachedRoom >= Int64(drivePartSize) else {
             return false
         }
         let end = detachedEnd(acked: manifest.acked, total: manifest.bytesTotal)
@@ -904,7 +921,7 @@ private actor DriveEngine {
         await DaysPace.pauseWhileLive()
         let total = session.manifest.bytesTotal
         let acked = session.manifest.acked
-        if detachedMode {
+        if detachedMode, acked == 0 || detachedRoom >= Int64(drivePartSize) {
             let whole = acked == 0
             session.manifest.remStart = acked
             session.manifest.remEnd = whole ? total : detachedEnd(acked: acked, total: total)
@@ -973,7 +990,9 @@ private actor DriveEngine {
         await DaysBackgroundUploader.shared.cancelDetached(name: session.manifest.name)
         let acked = session.manifest.acked
         if acked > start {
-            if session.manifest.fromFile, end - acked > driveGroupBytes, let local = localFile(session.manifest) {
+            if session.manifest.fromFile, end - acked > driveGroupBytes, detachedRoom >= Int64(drivePartSize),
+               let local = localFile(session.manifest)
+            {
                 end = detachedEnd(acked: acked, total: session.manifest.bytesTotal)
                 try daysCopyRange(local.url, start: acked, end: end, out: remainderUrl(session))
                 session.manifest.remEnd = end

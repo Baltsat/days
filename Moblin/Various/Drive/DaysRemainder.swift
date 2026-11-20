@@ -48,6 +48,12 @@ func daysTrimFile(_ file: URL, dropFirst: Int64) throws {
     let copy = file.deletingLastPathComponent().appending(component: "trim.tmp")
     try? manager.removeItem(at: copy)
     manager.createFile(atPath: copy.path, contents: nil)
+    var done = false
+    defer {
+        if !done {
+            try? manager.removeItem(at: copy)
+        }
+    }
     let input = try FileHandle(forReadingFrom: file)
     let output = try FileHandle(forWritingTo: copy)
     try input.seek(toOffset: UInt64(dropFirst))
@@ -63,6 +69,7 @@ func daysTrimFile(_ file: URL, dropFirst: Int64) throws {
     try input.close()
     try manager.removeItem(at: file)
     try manager.moveItem(at: copy, to: file)
+    done = true
 }
 
 func daysReadRange(_ file: URL, offset: Int64, count: Int) throws -> Data {
