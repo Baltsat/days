@@ -63,6 +63,7 @@ extension Model {
         DaysPlace.shared.takeStopped()
         DaysTake.shared.end()
         setIsRecording(value: false)
+        driveUploader.event(type: "stop", detail: "\(reason) \(file):\(line)")
         stopDriveSession()
         stopYouTubeIfStreaming()
         if let toastTitle {
