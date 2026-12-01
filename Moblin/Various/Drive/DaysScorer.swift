@@ -18,8 +18,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var skipped = 0
     private var checkedAt = 0.0
     private var audioEnabled = false
-    private var lastActive = 0.0
-    private var lastScored = 0.0
+    private var gate = DaysGate()
     private var seen: [String: Double] = [:]
     private var dark = false
 
@@ -34,10 +33,6 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var bucket = Bucket()
     private var minute = Cost()
     private var lastAesthetics = 0.0
-    private var personAt = 0.0
-    private var emptyAt = 0.0
-    private var emptySince = 0.0
-    private var emptyLooks = 0
 
     private struct Bucket {
         var start = 0.0
@@ -73,18 +68,12 @@ final class DaysScorer: NSObject, @unchecked Sendable {
 
     var calm: Bool {
         let now = CACurrentMediaTime()
-        /// user-req: never thin the frames while someone is in the shot: calm needs 60 s of looks (4 or more, the last within 45 s)
-        /// that all found no face and no body; one look with a person starts the count again.
-        /// science-ref: replay on 56 h of KB's phone takes at a 10 s look: 60 s leaves 0.16 h of calm with a person clearly in frame (30 s: 0.39 h).
-        return lock.withLock {
-            lastActive > 0 && now - lastScored < 3 && now - lastActive > 20
-                && emptySince > 0 && now - emptySince >= 60 && emptyLooks >= 4 && now - emptyAt < 45
-        } && Self.enabled
+        return lock.withLock { gate.isEmpty(now) } && Self.enabled
     }
 
     var deepCalm: Bool {
         let now = CACurrentMediaTime()
-        return calm && lock.withLock { now - lastActive > 180 }
+        return lock.withLock { gate.isDeep(now) } && Self.enabled
     }
 
     var shot: String {
@@ -103,7 +92,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     }
 
     private func active(_ now: Double) {
-        lock.withLock { lastActive = max(lastActive, now) }
+        lock.withLock { gate.active(now) }
     }
 
     static var enabled: Bool {
@@ -169,13 +158,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     }
 
     func reset() {
-        lock.withLock {
-            lastActive = CACurrentMediaTime()
-            personAt = 0
-            emptyAt = 0
-            emptySince = 0
-            emptyLooks = 0
-        }
+        lock.withLock { gate.reset(CACurrentMediaTime()) }
         queue.async {
             self.flush(force: true)
             self.analyzer = nil
@@ -219,7 +202,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                 reference = samples
             }
         }
-        lock.withLock { lastScored = now }
+        lock.withLock { gate.tick(now) }
         if changed {
             active(now)
         }
@@ -229,8 +212,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         if !DaysGovernor.thermalCalm {
             bucket.hot = true
         }
-        let quiet = lock.withLock { now - lastActive > 8 }
-        guard quiet && now - lastVision >= 10
+        let last = lastVision
+        guard lock.withLock({ gate.wantsLook(now, last: last) })
             || (DaysGovernor.thermalCalm ? changed && now - lastVision >= 2 || now - lastVision >= 15 : now - lastVision >= 30)
         else {
             flush(force: false)
@@ -260,21 +243,9 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         }
         let bodies = humans.results ?? []
         bucket.human = max(bucket.human, bodies.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
-        if !faceBoxes.isEmpty || !bodies.isEmpty {
-            lock.withLock {
-                personAt = now
-                emptySince = 0
-                emptyLooks = 0
-            }
-            bucket.personHits += 1
-            active(now)
-        } else if looked {
-            lock.withLock {
-                emptyAt = now
-                emptySince = emptySince > 0 ? emptySince : now
-                emptyLooks += 1
-            }
-        }
+        let person = !faceBoxes.isEmpty || !bodies.isEmpty
+        bucket.personHits += person ? 1 : 0
+        lock.withLock { gate.look(now, person: looked || person ? person : nil) }
         if let aesthetics {
             t = CACurrentMediaTime()
             requests = [aesthetics]
