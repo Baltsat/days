@@ -57,6 +57,9 @@ extension Model {
             return
         }
         daysLog("stop: \(reason) from \(file):\(line)")
+        if DaysPrefs.bool(DaysPrefs.torchDefault, false), streamOverlay.isTorchOn {
+            setTorch(on: false)
+        }
         UserDefaults.standard.set(false, forKey: daysTakeArmedKey)
         macrosEventOccurred(MacroEvent(event: .stopRecording))
         daysNextAttempt = 1

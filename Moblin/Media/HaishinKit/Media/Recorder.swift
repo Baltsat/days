@@ -461,6 +461,7 @@ final class Recorder: NSObject, @unchecked Sendable {
                 outputSettings[key] = value
             }
         }
+        driveUploader.event(type: "quality", detail: String(format: "%.2f", daysRecordingQuality()))
         return makeWriterInput(.video, daysRecordingSettings(outputSettings), sampleBuffer)
     }
 

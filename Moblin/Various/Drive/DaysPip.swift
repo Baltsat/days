@@ -63,12 +63,9 @@ final class DaysPip: ObservableObject {
         small.layer.flushAndRemoveImage()
         big.layer.flushAndRemoveImage()
         let mirror = CGAffineTransform(scaleX: -1, y: 1)
-        small.layer.setAffineTransform(screenSharing || swapped ? .identity : mirror)
+        small.layer.setAffineTransform(swapped ? .identity : mirror)
         big.layer.setAffineTransform(swapped ? mirror : .identity)
-        let faceView: PreviewView? = swapped ? big : (screenSharing ? nil : small)
-        let sceneView: PreviewView? = swapped && !screenSharing ? small : nil
-        daysPipFeed.set(face: on ? faceView : nil, scene: on ? sceneView : nil)
-        daysPipFeed.setShare(screenSharing && visible ? small : nil)
+        daysPipFeed.set(face: on ? (swapped ? big : small) : nil, scene: on && swapped ? small : nil)
     }
 }
 
@@ -76,7 +73,6 @@ final class DaysPipFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var face: PreviewView?
     private var scene: PreviewView?
-    private var share: PreviewView?
     private var seen = false
 
     func set(face: PreviewView?, scene: PreviewView?) {
@@ -87,17 +83,8 @@ final class DaysPipFeed: @unchecked Sendable {
         }
     }
 
-    func setShare(_ view: PreviewView?) {
-        lock.withLock { share = view }
-    }
-
-    func share(_ buffer: CMSampleBuffer) {
-        guard let view = lock.withLock({ share }) else {
-            return
-        }
-        buffer.setAttachmentDisplayImmediately()
-        view.enqueue(buffer, isFirstAfterAttach: false)
-    }
+    /// user-req: the bubble never shows the shared screen: the screen holds the bubble, so it drew itself inside itself and lagged.
+    func share(_: CMSampleBuffer) {}
 
     func face(_ buffer: CMSampleBuffer) {
         let (view, first) = lock.withLock {
@@ -179,7 +166,16 @@ struct DaysPipWindow: View {
         ZStack {
             if pip.active || pip.screenSharing, pip.live {
                 let at = point(corner)
-                DaysPipLayer(view: pip.small)
+                ZStack {
+                    if pip.active {
+                        DaysPipLayer(view: pip.small)
+                    } else {
+                        Color.black.opacity(0.55)
+                        Image(systemName: "rectangle.dashed.badge.record")
+                            .font(.system(size: 34, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                }
                     .frame(width: size.width, height: size.height)
                     .clipShape(Circle())
                     .overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 2))
@@ -212,6 +208,9 @@ struct DaysPipWindow: View {
                             }
                         })
                     .simultaneousGesture(TapGesture().onEnded {
+                        guard pip.active else {
+                            return
+                        }
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         pip.swapped.toggle()
                     })

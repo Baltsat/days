@@ -7,6 +7,8 @@ private let daysQuickButtons: Set<SettingsQuickButtonType> = [
     .record, .mute, .torch, .blackScreen, .lockScreen, .live,
 ]
 
+nonisolated(unsafe) private var daysTorchPaused = false
+
 extension Model {
     func applyDaysDefaults() {
         database.portrait = false
@@ -533,6 +535,16 @@ extension Model {
         }
         let on = off && isRecording
         DaysPace.setCameraOff(on)
+        /// user-req: the torch is lit only while the camera films: off with the camera, back on when the camera returns.
+        if on, streamOverlay.isTorchOn {
+            daysTorchPaused = true
+            setTorch(on: false)
+        } else if !on, daysTorchPaused {
+            daysTorchPaused = false
+            if isRecording {
+                setTorch(on: true)
+            }
+        }
         sendDaysCameraOffToWatch(on)
         let center = UNUserNotificationCenter.current()
         let ids = ["days-camera-off", "days-camera-off-repeat"]
