@@ -231,6 +231,7 @@ enum DriveInput: Sendable {
     case arm(DriveSessionInfo)
     case disarm
     case segment(Data, initial: Bool)
+    case backdate(Double)
     case recorderStopped
     case event(type: String, detail: String)
     case localFile(String)
@@ -254,6 +255,7 @@ private actor DriveEngine {
     private let api = DriveApi()
     private let root = createAndGetDirectoryWithoutBackup(name: "DriveOutbox")
     private var armed: DriveSessionInfo?
+    private var backdate = 0.0
     private var current: DriveSession?
     private var sessions: [String: DriveSession] = [:]
     private var failures: [String: Int] = [:]
@@ -307,6 +309,8 @@ private actor DriveEngine {
             armed = nil
         case let .segment(data, initial):
             ingest(data, initial: initial)
+        case let .backdate(seconds):
+            backdate = seconds
         case .recorderStopped:
             closeCurrent()
         case let .event(type, detail):
@@ -360,12 +364,14 @@ private actor DriveEngine {
     }
 
     private func startSession(info: DriveSessionInfo) {
-        let start = Date()
+        let start = Date().addingTimeInterval(-backdate)
+        let startMs = nowMs() - Int64(backdate * 1000)
+        backdate = 0
         let name = "\(driveNameFormatter.string(from: start))_phone"
         UserDefaults(suiteName: moblinAppGroup)?.set(name, forKey: "daysTake")
         let dir = createAndGetDirectory(root: root, name: name)
         let session = DriveSession(
-            manifest: DriveManifest(name: name, startMs: nowMs(), info: info),
+            manifest: DriveManifest(name: name, startMs: startMs, info: info),
             dir: dir
         )
         try? FileManager.default.setAttributes(
@@ -1369,6 +1375,10 @@ final class DriveUploader: @unchecked Sendable {
 
     func recorderStopped() {
         inputs.yield(.recorderStopped)
+    }
+
+    func backdate(seconds: Double) {
+        inputs.yield(.backdate(seconds))
     }
 
     func event(type: String, detail: String = "") {

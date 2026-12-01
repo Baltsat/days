@@ -84,6 +84,8 @@ final class Recorder: NSObject, @unchecked Sendable {
     private var finishing: [ObjectIdentifier: FileHandle?] = [:]
     private var parkedHandle: FileHandle?
     private var held: [(Data, AVAssetSegmentType, AVAssetSegmentReport?)] = []
+    private let sieve = DaysSieve()
+    private var wakeAskedAt = 0.0
     weak var delegate: (any RecorderDelegate)?
 
     func setAudioChannelsMap(map: [Int: Int]) {
@@ -136,9 +138,27 @@ final class Recorder: NSObject, @unchecked Sendable {
             if let url {
                 try? Data().write(to: url)
                 self.fileHandle = FileHandle(forWritingAtPath: url.path)
+                self.sieve.name = url.lastPathComponent
                 if let initSegment = self.initSegment {
                     self.fileHandle?.write(initSegment)
+                    let skipped = (self.sieve.skippedSeconds, self.sieve.skippedBytes, self.sieve.heldSeconds)
+                    let resumed = self.sieve.resume()
+                    if !resumed.isEmpty {
+                        driveUploader.backdate(seconds: skipped.2)
+                    }
                     driveUploader.segment(initSegment, initial: true)
+                    for data in resumed {
+                        self.fileHandle?.write(data)
+                        driveUploader.segment(data, initial: false)
+                    }
+                    if !resumed.isEmpty {
+                        daysLog(String(format: "sieve: new take %@ after %.0f s empty (%d bytes kept on the phone only), %.0f s of pre-roll",
+                                       url.lastPathComponent, skipped.0, skipped.1, skipped.2))
+                        driveUploader.event(
+                            type: "empty",
+                            detail: String(format: "{\"skipped_s\":%.1f,\"skipped_bytes\":%d,\"preroll_s\":%.1f}", skipped.0, skipped.1, skipped.2)
+                        )
+                    }
                 }
             } else {
                 self.fileHandle = nil
@@ -357,6 +377,8 @@ final class Recorder: NSObject, @unchecked Sendable {
             daysLog("recorder: calm \(calm)")
             driveUploader.event(type: "calm", detail: calm ? "on" : "off")
         }
+        sieve.mark(sampleBuffer.presentationTimeStamp.seconds,
+                   deep: calm && !DaysPace.isCameraOff && DaysScorer.shared.droppable)
         if calm || DaysPace.isCameraOff {
             if calmKeptAt.isValid,
                (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < (DaysScorer.shared.deepCalm ? 5 : DaysPace.isCameraOff ? 2 : 0.5)
@@ -621,6 +643,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             reset()
             fileWriterQueue.async {
                 driveUploader.recorderStopped()
+                self.sieve.end()
             }
             return
         }
@@ -636,6 +659,7 @@ final class Recorder: NSObject, @unchecked Sendable {
                     driveUploader.recorderStopped()
                     self.delegate?.recorderFinished()
                     self.finishing[ObjectIdentifier(writer)] = nil
+                    self.sieve.end()
                     guard self.finishing.isEmpty else {
                         return
                     }
@@ -650,6 +674,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             writer.cancelWriting()
             fileWriterQueue.async {
                 driveUploader.recorderStopped()
+                self.sieve.end()
             }
         }
         reset()
@@ -689,6 +714,20 @@ final class Recorder: NSObject, @unchecked Sendable {
     }
 }
 
+extension Recorder {
+    fileprivate func askWake() {
+        wakeAskedAt = CACurrentMediaTime()
+        daysLog("sieve: wake, asking for a new take")
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .daysEmptyWake, object: nil)
+        }
+    }
+}
+
+extension Notification.Name {
+    static let daysEmptyWake = Notification.Name("daysEmptyWake")
+}
+
 nonisolated(unsafe) var daysRecorderWriting = false
 nonisolated(unsafe) var daysRecorderInputs = ""
 let daysFallbackBitrateKey = "daysFallbackBitrate"
@@ -710,8 +749,10 @@ extension Recorder: AVAssetWriterDelegate {
     {
         fileWriterQueue.async {
             if let handle = self.finishing[ObjectIdentifier(writer)] {
-                handle?.write(segmentData)
-                driveUploader.segment(segmentData, initial: false)
+                if let data = self.replay ? segmentData : self.sieve.tail(segmentData) {
+                    handle?.write(data)
+                    driveUploader.segment(data, initial: false)
+                }
             } else if !self.finishing.isEmpty {
                 self.held.append((segmentData, segmentType, segmentReport))
             } else {
@@ -721,6 +762,41 @@ extension Recorder: AVAssetWriterDelegate {
     }
 
     private func output(_ segmentData: Data, _ segmentType: AVAssetSegmentType, _ segmentReport: AVAssetSegmentReport?) {
+        var segmentData = segmentData
+        if segmentType == .initialization {
+            sieve.sideDir = createAndGetDirectoryWithoutBackup(name: "DaysEmpty")
+            sieve.begin(initSegment: segmentData)
+        } else if !replay {
+            /// science-ref: while the frames are thinned AVAssetWriter reports a segment with no video as video 0.00+0.00, so only tracks with a duration give the time.
+            let reports = (segmentReport?.trackReports ?? []).filter { $0.duration.seconds > 0 }
+            guard let start = reports.map(\.earliestPresentationTimeStamp.seconds).min(),
+                  let end = reports.map({ $0.earliestPresentationTimeStamp.seconds + $0.duration.seconds }).max()
+            else {
+                if let data = sieve.tail(segmentData) {
+                    fileHandle?.write(data)
+                    driveUploader.segment(data, initial: false)
+                }
+                return
+            }
+            switch sieve.offer(segmentData, start: start, end: end) {
+            case let .pass(data):
+                segmentData = data
+            case .pause:
+                daysLog(String(format: "sieve: empty since %.0f s, take closed, segments stay on the phone", start))
+                driveUploader.event(type: "empty", detail: "pause")
+                driveUploader.recorderStopped()
+                fileHandle = nil
+                return
+            case .hold:
+                if sieve.state == .waking, CACurrentMediaTime() - wakeAskedAt > 10 {
+                    askWake()
+                }
+                return
+            case .wake:
+                askWake()
+                return
+            }
+        }
         fileHandle?.write(segmentData)
         driveUploader.segment(segmentData, initial: segmentType == .initialization)
         if segmentType == .initialization {

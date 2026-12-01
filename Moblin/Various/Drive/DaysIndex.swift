@@ -479,6 +479,16 @@ final class DaysIndex: ObservableObject {
             self.lastStallRestart = Date()
             model.daysRestartRecorder(attachCamera: false)
         }.store(in: &cancellables)
+        NotificationCenter.default.publisher(for: .daysEmptyWake).sink { [weak model] _ in
+            guard let model, model.isRecording, model.isRecorderRecording else {
+                return
+            }
+            model.updateRecordingLength(now: Date())
+            DaysPhotos.shared.process(url: model.currentRecording?.url())
+            if !model.resumeRecording() {
+                daysLog("sieve: could not create a new take, segments stay in the side file")
+            }
+        }.store(in: &cancellables)
         model.$isRecording.removeDuplicates().sink { [weak self] value in
             self?.recordingChanged(value)
         }.store(in: &cancellables)

@@ -1,0 +1,319 @@
+import Foundation
+
+/// user-req: an empty stretch is not uploaded and nothing wanted is lost. The recorder never stops. While a stretch is empty
+/// (DaysGate deep: nobody for 60 s and nothing moved or sounded for 180 s) the take is closed and the segments go only to a side
+/// file on the phone, kept a week. On wake a new take starts with the last 20 s before the wake, its times moved to start at zero.
+/// science-ref: a take with a hole in its timeline is cut short at the hole by AVFoundation (1015 s read as 302 s) and ffmpeg
+/// shifts the audio after it, so the stretch is cut out as a take boundary, never as a hole inside one file.
+final class DaysSieve {
+    enum State {
+        case open
+        case paused
+        case waking
+    }
+
+    enum Verdict {
+        case pass(Data)
+        case pause
+        case hold
+        case wake
+    }
+
+    static let preroll = 20.0
+    static let settle = 10.0
+    static let rest = 120.0
+
+    var sideDir: URL?
+    var name = ""
+    private(set) var state = State.open
+    private(set) var skippedSeconds = 0.0
+    private(set) var skippedBytes = 0
+    private let lock = NSLock()
+    private var deepSince: Double?
+    private var deepSeen = 0.0
+    private var ring: [(data: Data, start: Double, end: Double)] = []
+    private var initSegment = Data()
+    private var scales: [UInt32: UInt32] = [:]
+    private var audioTrack: UInt32?
+    private var shift: [UInt32: UInt64] = [:]
+    private var side: FileHandle?
+    private var resumedAt = -1000.0
+
+    static var enabled: Bool {
+        !UserDefaults.standard.bool(forKey: "daysKeepEmpty")
+    }
+
+    func mark(_ pts: Double, deep: Bool) {
+        lock.withLock {
+            if deep {
+                deepSince = deepSince ?? pts
+                deepSeen = pts
+            } else {
+                deepSince = nil
+            }
+        }
+    }
+
+    private func droppable(_ start: Double, _ end: Double) -> Bool {
+        lock.withLock {
+            guard let deepSince else {
+                return false
+            }
+            return start >= deepSince + Self.settle && end <= deepSeen + 2 && start >= resumedAt + Self.rest
+        }
+    }
+
+    func begin(initSegment: Data) {
+        end()
+        self.initSegment = initSegment
+        (scales, audioTrack) = Self.tracks(initSegment)
+        prune()
+    }
+
+    func end() {
+        state = .open
+        ring = []
+        shift = [:]
+        resumedAt = -1000
+        skippedSeconds = 0
+        skippedBytes = 0
+        try? side?.close()
+        side = nil
+        lock.withLock { deepSince = nil }
+    }
+
+    var heldSeconds: Double {
+        guard let first = ring.first, let last = ring.last else {
+            return 0
+        }
+        return last.end - first.start
+    }
+
+    func offer(_ data: Data, start: Double, end: Double) -> Verdict {
+        switch state {
+        case .open:
+            guard Self.enabled, !initSegment.isEmpty, droppable(start, end) else {
+                return .pass(rebased(data))
+            }
+            state = .paused
+            skippedSeconds = 0
+            skippedBytes = 0
+            prune()
+            hold(data, start, end, trim: true)
+            return .pause
+        case .paused:
+            if droppable(start, end) {
+                hold(data, start, end, trim: true)
+                return .hold
+            }
+            state = .waking
+            hold(data, start, end, trim: false)
+            return .wake
+        case .waking:
+            hold(data, start, end, trim: false)
+            return .hold
+        }
+    }
+
+    func tail(_ data: Data) -> Data? {
+        guard state != .open else {
+            return rebased(data)
+        }
+        if state == .waking, let last = ring.last {
+            hold(data, last.end, last.end, trim: false)
+        } else {
+            store(data)
+        }
+        return nil
+    }
+
+    func resume() -> [Data] {
+        guard state != .open else {
+            return []
+        }
+        state = .open
+        shift = [:]
+        resumedAt = ring.last?.end ?? resumedAt
+        if let first = ring.first, let audioTrack, let scale = scales[audioTrack],
+           let base = Self.decodeTimes(first.data)[audioTrack]
+        {
+            let seconds = Double(base) / Double(scale)
+            for (track, scale) in scales {
+                shift[track] = UInt64((seconds * Double(scale)).rounded())
+            }
+        }
+        let out = ring.map { rebased($0.data) }
+        ring = []
+        try? side?.close()
+        side = nil
+        return out
+    }
+
+    private func hold(_ data: Data, _ start: Double, _ end: Double, trim: Bool) {
+        store(data)
+        ring.append((data, start, end))
+        guard trim else {
+            while ring.count > 1, ring.reduce(0, { $0 + $1.data.count }) > 64 << 20 {
+                ring.removeFirst()
+            }
+            return
+        }
+        while let first = ring.first, end - first.end > Self.preroll {
+            skippedSeconds += first.end - first.start
+            skippedBytes += first.data.count
+            ring.removeFirst()
+        }
+    }
+
+    private func store(_ data: Data) {
+        if side == nil, let sideDir, !name.isEmpty {
+            let url = sideDir.appendingPathComponent(name + ".empty.mp4")
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try? initSegment.write(to: url)
+            }
+            side = try? FileHandle(forWritingTo: url)
+            _ = try? side?.seekToEnd()
+        }
+        try? side?.write(contentsOf: data)
+    }
+
+    private func prune() {
+        guard let sideDir, let files = try? FileManager.default.contentsOfDirectory(
+            at: sideDir, includingPropertiesForKeys: [.contentModificationDateKey]
+        ) else {
+            return
+        }
+        var kept: [(URL, Date, Int)] = []
+        for file in files {
+            let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let date = values?.contentModificationDate ?? Date()
+            if Date().timeIntervalSince(date) > 7 * 86400 {
+                try? FileManager.default.removeItem(at: file)
+            } else {
+                kept.append((file, date, values?.fileSize ?? 0))
+            }
+        }
+        kept.sort { $0.1 < $1.1 }
+        var total = kept.reduce(0) { $0 + $1.2 }
+        while total > 4 << 30, kept.count > 1 {
+            total -= kept[0].2
+            try? FileManager.default.removeItem(at: kept.removeFirst().0)
+        }
+    }
+
+    private func rebased(_ data: Data) -> Data {
+        guard !shift.isEmpty else {
+            return data
+        }
+        var bytes = [UInt8](data)
+        for (track, offset, wide) in Self.decodeTimeFields(bytes) {
+            guard let sub = shift[track] else {
+                continue
+            }
+            let value = Self.read(bytes, offset, wide ? 8 : 4)
+            Self.write(&bytes, offset, wide ? 8 : 4, value > sub ? value - sub : 0)
+        }
+        return Data(bytes)
+    }
+
+    private static func read(_ b: [UInt8], _ at: Int, _ count: Int) -> UInt64 {
+        var v: UInt64 = 0
+        for i in 0 ..< count {
+            v = v << 8 | UInt64(b[at + i])
+        }
+        return v
+    }
+
+    private static func write(_ b: inout [UInt8], _ at: Int, _ count: Int, _ value: UInt64) {
+        for i in 0 ..< count {
+            b[at + i] = UInt8(truncatingIfNeeded: value >> UInt64(8 * (count - 1 - i)))
+        }
+    }
+
+    private static func boxes(_ b: [UInt8], _ from: Int, _ to: Int) -> [(type: String, body: Int, end: Int)] {
+        var out: [(String, Int, Int)] = []
+        var at = from
+        while at + 8 <= to {
+            var size = Int(read(b, at, 4))
+            var header = 8
+            if size == 1, at + 16 <= to {
+                size = Int(truncatingIfNeeded: read(b, at + 8, 8))
+                header = 16
+            } else if size == 0 {
+                size = to - at
+            }
+            guard size >= header, at + size <= to else {
+                break
+            }
+            out.append((String(decoding: b[at + 4 ..< at + 8], as: UTF8.self), at + header, at + size))
+            at += size
+        }
+        return out
+    }
+
+    private static func decodeTimeFields(_ b: [UInt8]) -> [(track: UInt32, offset: Int, wide: Bool)] {
+        var out: [(UInt32, Int, Bool)] = []
+        for moof in boxes(b, 0, b.count) where moof.type == "moof" {
+            for traf in boxes(b, moof.body, moof.end) where traf.type == "traf" {
+                var track: UInt32?
+                var field: (Int, Bool)?
+                for box in boxes(b, traf.body, traf.end) {
+                    if box.type == "tfhd", box.body + 8 <= box.end {
+                        track = UInt32(read(b, box.body + 4, 4))
+                    } else if box.type == "tfdt", box.body + 8 <= box.end {
+                        let wide = b[box.body] == 1
+                        if !wide || box.body + 12 <= box.end {
+                            field = (box.body + 4, wide)
+                        }
+                    }
+                }
+                if let track, let field {
+                    out.append((track, field.0, field.1))
+                }
+            }
+        }
+        return out
+    }
+
+    static func decodeTimes(_ data: Data) -> [UInt32: UInt64] {
+        let b = [UInt8](data)
+        var out: [UInt32: UInt64] = [:]
+        for (track, offset, wide) in decodeTimeFields(b) where out[track] == nil {
+            out[track] = read(b, offset, wide ? 8 : 4)
+        }
+        return out
+    }
+
+    static func tracks(_ data: Data) -> ([UInt32: UInt32], UInt32?) {
+        let b = [UInt8](data)
+        var scales: [UInt32: UInt32] = [:]
+        var audio: UInt32?
+        for moov in boxes(b, 0, b.count) where moov.type == "moov" {
+            for trak in boxes(b, moov.body, moov.end) where trak.type == "trak" {
+                var track: UInt32?
+                var scale: UInt32?
+                var sound = false
+                for box in boxes(b, trak.body, trak.end) {
+                    if box.type == "tkhd", box.body + 24 <= box.end {
+                        track = UInt32(read(b, box.body + (b[box.body] == 1 ? 20 : 12), 4))
+                    } else if box.type == "mdia" {
+                        for inner in boxes(b, box.body, box.end) {
+                            if inner.type == "mdhd", inner.body + 24 <= inner.end {
+                                scale = UInt32(read(b, inner.body + (b[inner.body] == 1 ? 20 : 12), 4))
+                            } else if inner.type == "hdlr", inner.body + 12 <= inner.end {
+                                sound = String(decoding: b[inner.body + 8 ..< inner.body + 12], as: UTF8.self) == "soun"
+                            }
+                        }
+                    }
+                }
+                if let track, let scale, scale > 0 {
+                    scales[track] = scale
+                    if sound {
+                        audio = track
+                    }
+                }
+            }
+        }
+        return (scales, audio)
+    }
+}

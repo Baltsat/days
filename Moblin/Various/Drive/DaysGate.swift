@@ -17,9 +17,19 @@ struct DaysGate {
     private(set) var emptySince = 0.0
     private(set) var emptyAt = 0.0
     private(set) var emptyLooks = 0
+    private(set) var lastDeaf = 0.0
+
+    mutating func deaf(_ now: Double) {
+        lastDeaf = now
+    }
+
+    func canDrop(_ now: Double) -> Bool {
+        isDeep(now) && now - lastDeaf > deep
+    }
 
     mutating func reset(_ now: Double) {
         lastActive = now
+        lastDeaf = now
         lastTick = 0
         emptySince = 0
         emptyAt = 0
@@ -51,6 +61,10 @@ struct DaysGate {
 
     func wantsLook(_ now: Double, last: Double) -> Bool {
         now - lastActive > 8 && now - last >= 10
+    }
+
+    func listening(_ now: Double) -> Bool {
+        now - lastActive > quiet
     }
 
     func isEmpty(_ now: Double) -> Bool {

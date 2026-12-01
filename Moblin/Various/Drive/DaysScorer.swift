@@ -29,6 +29,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var previous: [Float] = []
     private var reference: [Float] = []
     private var noise: Float = 0
+    private var soundFloor: Float = 0
     private var lastVision = 0.0
     private var bucket = Bucket()
     private var minute = Cost()
@@ -74,6 +75,11 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     var deepCalm: Bool {
         let now = CACurrentMediaTime()
         return lock.withLock { gate.isDeep(now) } && Self.enabled
+    }
+
+    var droppable: Bool {
+        let now = CACurrentMediaTime()
+        return lock.withLock { gate.canDrop(now) } && Self.enabled
     }
 
     var shot: String {
@@ -128,19 +134,23 @@ final class DaysScorer: NSObject, @unchecked Sendable {
 
     func offerAudio(_ sampleBuffer: CMSampleBuffer) {
         let now = CACurrentMediaTime()
-        let enabled: Bool = lock.withLock {
+        let (enabled, listening): (Bool, Bool) = lock.withLock {
             if now - checkedAt >= 1 {
                 checkedAt = now
                 audioEnabled = Self.enabled
             }
-            return audioEnabled
+            return (audioEnabled, gate.listening(now))
         }
-        guard enabled, now.truncatingRemainder(dividingBy: 10) < 2 else {
+        /// user-req: an empty stretch is not uploaded, so once a scene is quiet every audio buffer is heard, not 2 s of each 10.
+        guard enabled, listening || now.truncatingRemainder(dividingBy: 10) < 2 else {
             return
         }
         let accept: Bool = lock.withLock {
-            guard audioBacklog < 8 else {
+            guard audioBacklog < (listening ? 96 : 8) else {
                 skipped += 1
+                if listening {
+                    gate.deaf(now)
+                }
                 return false
             }
             audioBacklog += 1
@@ -288,6 +298,13 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             }
             let rms = 10 * log10(max(sum / Float(max(pcm.frameLength, 1)), 1e-12))
             bucket.rms = max(bucket.rms, rms)
+            if soundFloor == 0 {
+                soundFloor = rms
+            }
+            if rms > soundFloor + 15, rms > -70 {
+                saw("sound", t)
+            }
+            soundFloor += (rms - soundFloor) * (rms < soundFloor ? 0.05 : 0.005)
         }
         analyzer?.analyze(pcm, atAudioFramePosition: audioFrames)
         audioFrames += AVAudioFramePosition(pcm.frameLength)
