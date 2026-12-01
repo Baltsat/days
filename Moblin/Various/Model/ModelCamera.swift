@@ -158,6 +158,14 @@ extension Model {
             device.unlockForConfiguration()
             camera.setManualFocusPoint(value: focusPoint)
             startMotionDetection()
+            /// user-req: a tap must not leave a left-alone phone focused on one spot: 8 s later focus is continuous again
+            /// (a long-press AE/AF lock stays).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self, camera.manualFocusPoint == focusPoint, !camera.aeAfLocked else {
+                    return
+                }
+                setAutoFocus()
+            }
         } catch let error as NSError {
             logger.info("while locking device for focusPointOfInterest: \(error)")
         }

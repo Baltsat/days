@@ -403,7 +403,9 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         for device in list {
             setDeviceFormat(
                 device: device.device,
-                fps: fps,
+                /// user-req: two cameras must not lag: the face camera runs at 30 fps at most (its file is a 30 fps side angle),
+                /// the main camera keeps the take's frame rate.
+                fps: daysFaceSize(device, params) == nil ? fps : min(fps, 30),
                 preferAutoFrameRate: preferAutoFps && !multiCam,
                 colorSpace: colorSpace,
                 size: daysFaceSize(device, params),

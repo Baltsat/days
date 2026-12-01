@@ -36,6 +36,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var lastAesthetics = 0.0
     private var personAt = 0.0
     private var emptyAt = 0.0
+    private var emptySince = 0.0
+    private var emptyLooks = 0
 
     private struct Bucket {
         var start = 0.0
@@ -48,6 +50,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         var motion: Float = 0
         var speech = 0.0
         var faceHits = 0
+        var personHits = 0
         var visions = 0
         var changes = 0
         var hot = false
@@ -70,9 +73,12 @@ final class DaysScorer: NSObject, @unchecked Sendable {
 
     var calm: Bool {
         let now = CACurrentMediaTime()
-        /// user-req: never thin the frames while someone is in the shot: calm needs a fresh look (45 s) that found no face and no body.
+        /// user-req: never thin the frames while someone is in the shot: calm needs 60 s of looks (4 or more, the last within 45 s)
+        /// that all found no face and no body; one look with a person starts the count again.
+        /// science-ref: replay on 56 h of KB's phone takes at a 10 s look: 60 s leaves 0.16 h of calm with a person clearly in frame (30 s: 0.39 h).
         return lock.withLock {
-            lastActive > 0 && now - lastScored < 3 && now - lastActive > 20 && emptyAt > personAt && now - emptyAt < 45
+            lastActive > 0 && now - lastScored < 3 && now - lastActive > 20
+                && emptySince > 0 && now - emptySince >= 60 && emptyLooks >= 4 && now - emptyAt < 45
         } && Self.enabled
     }
 
@@ -167,6 +173,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             lastActive = CACurrentMediaTime()
             personAt = 0
             emptyAt = 0
+            emptySince = 0
+            emptyLooks = 0
         }
         queue.async {
             self.flush(force: true)
@@ -238,7 +246,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             aesthetics = VNCalculateImageAestheticsScoresRequest()
             lastAesthetics = now
         }
-        try? VNImageRequestHandler(cvPixelBuffer: image, options: [:]).perform(requests)
+        let looked = (try? VNImageRequestHandler(cvPixelBuffer: image, options: [:]).perform(requests)) != nil
         minute.vision += CACurrentMediaTime() - t
         minute.visions += 1
         bucket.visions += 1
@@ -252,11 +260,20 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         }
         let bodies = humans.results ?? []
         bucket.human = max(bucket.human, bodies.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
-        if faceBoxes.isEmpty, bodies.isEmpty {
-            lock.withLock { emptyAt = now }
-        } else {
-            lock.withLock { personAt = now }
+        if !faceBoxes.isEmpty || !bodies.isEmpty {
+            lock.withLock {
+                personAt = now
+                emptySince = 0
+                emptyLooks = 0
+            }
+            bucket.personHits += 1
             active(now)
+        } else if looked {
+            lock.withLock {
+                emptyAt = now
+                emptySince = emptySince > 0 ? emptySince : now
+                emptyLooks += 1
+            }
         }
         if let aesthetics {
             t = CACurrentMediaTime()
@@ -316,6 +333,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                                 Float(bucket.faceHits) / Float(max(bucket.visions, 1)),
                                 Float(bucket.speechHits) / Float(max(bucket.speechWindows, 1)), bucket.changes,
                                 bucket.hot ? "true" : "false")
+            detail += String(format: ",\"person_share\":%.2f", Float(bucket.personHits) / Float(max(bucket.visions, 1)))
             if let aesthetics = bucket.aesthetics {
                 detail += String(format: ",\"aesthetics\":%.2f,\"utility\":%@", aesthetics, bucket.utility == true ? "true" : "false")
             }
