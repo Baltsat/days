@@ -39,6 +39,17 @@ final class DaysLog: @unchecked Sendable {
         }
     }
 
+    /// user-req: agents read the phone's log from Drive, so a bug can be found without unlocking and plugging in the phone.
+    func tail(lines count: Int) -> Data? {
+        queue.sync {
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+                return nil
+            }
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+            return Data((lines.suffix(count).joined(separator: "\n") + "\n").utf8)
+        }
+    }
+
     private func trim() {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             return

@@ -1274,6 +1274,7 @@ final class DaysIndex: ObservableObject {
                     UserDefaults.standard.set(created, forKey: daysIndexPhoneFileKey)
                 }
                 daysLog("index pushed")
+                await pushLog(folder: folder)
             } catch DriveError.sessionGone {
                 UserDefaults.standard.removeObject(forKey: daysIndexPhoneFileKey)
             } catch {
@@ -1458,6 +1459,29 @@ final class DaysIndex: ObservableObject {
         let id = try await api.findOrCreateFolder(name: "_thumbs", parentId: root)
         UserDefaults.standard.set(id, forKey: daysIndexThumbFolderKey)
         return id
+    }
+
+    private func pushLog(folder: String) async {
+        guard let data = DaysLog.shared.tail(lines: 4000) else {
+            return
+        }
+        let name = daysPhoneIndexName.replacingOccurrences(of: ".json", with: ".log")
+        let key = "daysLogFileId"
+        var fileId = UserDefaults.standard.string(forKey: key)
+        if fileId == nil {
+            fileId = try? await api.findFile(name: name, folderId: folder)
+        }
+        do {
+            if let fileId {
+                try await api.updateMedia(fileId: fileId, content: data, mimeType: "text/plain")
+                UserDefaults.standard.set(fileId, forKey: key)
+            } else {
+                UserDefaults.standard.set(try await api.createFile(name: name, folderId: folder, content: data, mimeType: "text/plain"),
+                                          forKey: key)
+            }
+        } catch {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
     }
 
     private func indexFolderId() async throws -> String {

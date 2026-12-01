@@ -34,6 +34,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var bucket = Bucket()
     private var minute = Cost()
     private var lastAesthetics = 0.0
+    private var personAt = 0.0
+    private var emptyAt = 0.0
 
     private struct Bucket {
         var start = 0.0
@@ -68,7 +70,10 @@ final class DaysScorer: NSObject, @unchecked Sendable {
 
     var calm: Bool {
         let now = CACurrentMediaTime()
-        return lock.withLock { lastActive > 0 && now - lastScored < 3 && now - lastActive > 20 } && Self.enabled
+        /// user-req: never thin the frames while someone is in the shot: calm needs a fresh look (45 s) that found no face and no body.
+        return lock.withLock {
+            lastActive > 0 && now - lastScored < 3 && now - lastActive > 20 && emptyAt > personAt && now - emptyAt < 45
+        } && Self.enabled
     }
 
     var deepCalm: Bool {
@@ -160,6 +165,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     func reset() {
         lock.withLock {
             lastActive = CACurrentMediaTime()
+            personAt = 0
+            emptyAt = 0
         }
         queue.async {
             self.flush(force: true)
@@ -214,7 +221,10 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         if !DaysGovernor.thermalCalm {
             bucket.hot = true
         }
-        guard DaysGovernor.thermalCalm ? changed && now - lastVision >= 2 || now - lastVision >= 15 : now - lastVision >= 30 else {
+        let quiet = lock.withLock { now - lastActive > 8 }
+        guard quiet && now - lastVision >= 10
+            || (DaysGovernor.thermalCalm ? changed && now - lastVision >= 2 || now - lastVision >= 15 : now - lastVision >= 30)
+        else {
             flush(force: false)
             return
         }
@@ -240,7 +250,14 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         if face >= 0.005 {
             saw("face", now)
         }
-        bucket.human = max(bucket.human, (humans.results ?? []).map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
+        let bodies = humans.results ?? []
+        bucket.human = max(bucket.human, bodies.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
+        if faceBoxes.isEmpty, bodies.isEmpty {
+            lock.withLock { emptyAt = now }
+        } else {
+            lock.withLock { personAt = now }
+            active(now)
+        }
         if let aesthetics {
             t = CACurrentMediaTime()
             requests = [aesthetics]
