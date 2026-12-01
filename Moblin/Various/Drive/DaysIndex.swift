@@ -56,6 +56,7 @@ struct DaysLiveAngle {
 struct DaysAngle: Equatable {
     var angle: String
     var youtube: String?
+    var youtubeOffset = 0
     var driveId: String?
     var bytes: Int64
     var uploaded: Int64
@@ -121,9 +122,15 @@ struct DaysRawLive {
 
 private let daysYouTubeMapKey = "daysYouTubeVodMap"
 
-func daysVodId(_ map: [String: String], session: String, angle: String) -> String? {
+private let daysYouTubeOffsetsKey = "daysYouTubeVodOffsets"
+
+func daysVodKey(session: String, angle: String) -> String {
     let stream = angle == "face" ? "webcam" : angle
-    return map[session.hasSuffix("_\(stream)") ? session : "\(session)_\(stream)"]
+    return session.hasSuffix("_\(stream)") ? session : "\(session)_\(stream)"
+}
+
+func daysVodId(_ map: [String: String], session: String, angle: String) -> String? {
+    map[daysVodKey(session: session, angle: angle)]
 }
 
 struct DaysLifeDay: Decodable, Equatable {
@@ -406,6 +413,7 @@ final class DaysIndex: ObservableObject {
     private var wasRecording = false
     private var resolving = false
     private var thumbsMap: [String: [String]] = [:]
+    private var youTubeOffsets = UserDefaults.standard.dictionary(forKey: daysYouTubeOffsetsKey) as? [String: Int] ?? [:]
     private var youTubeMap = UserDefaults.standard.dictionary(forKey: daysYouTubeMapKey) as? [String: String] ?? [:]
     private var seeded = false
     private var generating = false
@@ -829,6 +837,7 @@ final class DaysIndex: ObservableObject {
                 for index in scene.angles.indices {
                     if let id = daysVodId(youTubeMap, session: scene.session, angle: scene.angles[index].angle) {
                         scene.angles[index].youtube = id
+                        scene.angles[index].youtubeOffset = youTubeOffsets[daysVodKey(session: scene.session, angle: scene.angles[index].angle)] ?? 0
                     }
                 }
                 for index in scene.angles.indices where scene.angles[index].thumbs.isEmpty {
@@ -1108,6 +1117,15 @@ final class DaysIndex: ObservableObject {
             if let own, let data = try? await api.downloadMedia(fileId: own), let remote = DaysRawIndex(data: data) {
                 seedHistory(remote)
             }
+        }
+        if let id = try? await api.findFile(name: "youtube_offsets.json", folderId: folder),
+           let data = try? await api.downloadMedia(fileId: id),
+           let offsets = try? JSONSerialization.jsonObject(with: data) as? [String: Int],
+           offsets != youTubeOffsets
+        {
+            youTubeOffsets = offsets
+            UserDefaults.standard.set(offsets, forKey: daysYouTubeOffsetsKey)
+            rebuild()
         }
         if let id = try? await api.findFile(name: "youtube.json", folderId: folder),
            let data = try? await api.downloadMedia(fileId: id),

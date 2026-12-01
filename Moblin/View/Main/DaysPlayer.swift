@@ -1,7 +1,8 @@
 import AVKit
 import UIKit
 
-/// user-req: every take and episode opens in a native full-screen player (rotation, scrubbing), never a web page.
+/// user-req: a take that is on YouTube opens on YouTube at its place in the day's video (KB, 2026-12-02); a take that is not
+/// there yet plays from the phone or from Drive in the native player.
 @MainActor
 enum DaysPlayer {
     private static var restore: UIInterfaceOrientationMask?
@@ -53,7 +54,11 @@ enum DaysPlayer {
 
     static func play(angle: DaysAngle, startMs: Int64, at seconds: Double? = nil) {
         let youtube = angle.youtube.flatMap { id in
-            URL(string: "https://youtu.be/\(id)" + (seconds.map { "?t=\(Int($0))" } ?? ""))
+            URL(string: "https://youtu.be/\(id)?t=\(angle.youtubeOffset + Int(seconds ?? 0))")
+        }
+        if let youtube {
+            UIApplication.shared.open(youtube)
+            return
         }
         if angle.angle == "phone", let local = DaysIndex.shared.localURL(startMs: startMs) {
             play(url: local, at: seconds, fallback: youtube)
