@@ -1,7 +1,7 @@
 import Foundation
 
 /// user-req: an empty stretch is not uploaded and nothing wanted is lost. The recorder never stops. While a stretch is empty
-/// (DaysGate deep: nobody for 60 s and nothing moved or sounded for 180 s) the take is closed and the segments go only to a side
+/// (DaysGate canDrop: nobody for 60 s and nothing moved or sounded for 120 s) the take is closed and the segments go only to a side
 /// file on the phone, kept a week. On wake a new take starts with the last 20 s before the wake, its times moved to start at zero.
 /// science-ref: a take with a hole in its timeline is cut short at the hole by AVFoundation (1015 s read as 302 s) and ffmpeg
 /// shifts the audio after it, so the stretch is cut out as a take boundary, never as a hole inside one file.

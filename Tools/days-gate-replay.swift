@@ -5,7 +5,7 @@
 //                 "face": share of frames with a face, "human": share with a body, "pbytes": video bytes, "pick": used by the editor,
 //                 "rms": mean level in dB, "words": words in the transcript,
 //                 "sn": highest "speech" confidence of Apple's sound classifier in the window; replaces "vad" when present}]
-// "not uploaded" follows DaysSieve: deep for 10 s or more, minus the 20 s before each wake.
+// "not uploaded" follows DaysSieve: DaysGate.canDrop for 10 s or more, minus the 20 s before each wake.
 import Foundation
 
 struct Window: Decodable {
@@ -66,7 +66,7 @@ struct Replay {
                         gate.look(now, person: chance() < seen)
                     }
                     let isEmpty = gate.isEmpty(now)
-                    deepFlags.append(gate.isDeep(now))
+                    deepFlags.append(gate.canDrop(now))
                     emptySeconds += isEmpty ? 1 : 0
                     deepSeconds += gate.isDeep(now) ? 1 : 0
                 }

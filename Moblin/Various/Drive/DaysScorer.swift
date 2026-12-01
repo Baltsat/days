@@ -97,6 +97,10 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         active(now)
     }
 
+    var woke: String {
+        lock.withLock { seen.max { $0.value < $1.value }?.key ?? "-" }
+    }
+
     private func active(_ now: Double) {
         lock.withLock { gate.active(now) }
     }

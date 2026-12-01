@@ -374,7 +374,7 @@ final class Recorder: NSObject, @unchecked Sendable {
         }
         if DaysScorer.shared.calm != calm {
             calm.toggle()
-            daysLog("recorder: calm \(calm)")
+            daysLog("recorder: calm \(calm)\(calm ? "" : " by " + DaysScorer.shared.woke)")
             driveUploader.event(type: "calm", detail: calm ? "on" : "off")
         }
         sieve.mark(sampleBuffer.presentationTimeStamp.seconds,

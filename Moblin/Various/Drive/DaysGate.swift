@@ -11,6 +11,9 @@ struct DaysGate {
     var looks = 4
     var fresh = 45.0
     var deep = 180.0
+    /// science-ref: replay on 56 h: 120 s leaves 2.9% of time not uploaded with 0 words, 0 editor picks and 0 s of a person inside;
+    /// 90 s loses 1 word and 10 s of a person.
+    var drop = 120.0
     var alive = 3.0
     private(set) var lastActive = 0.0
     private(set) var lastTick = 0.0
@@ -24,7 +27,7 @@ struct DaysGate {
     }
 
     func canDrop(_ now: Double) -> Bool {
-        isDeep(now) && now - lastDeaf > deep
+        isEmpty(now) && now - lastActive > drop && now - lastDeaf > drop
     }
 
     mutating func reset(_ now: Double) {
