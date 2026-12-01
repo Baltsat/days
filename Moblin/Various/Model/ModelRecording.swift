@@ -7,9 +7,22 @@ class RecordingProvider: ObservableObject {
 }
 
 private let daysTakeArmedKey = "daysTakeArmed"
+nonisolated(unsafe) private var daysTestTakeLive = false
 
 extension Model {
     func daysResumeTakeIfArmed() {
+        let test = UserDefaults.standard.double(forKey: "daysTestTake")
+        if test > 0 {
+            daysLog("test take \(Int(test)) s")
+            startRecording()
+            daysTestTakeLive = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + test) { [weak self] in
+                if daysTestTakeLive {
+                    self?.stopRecording(reason: "test")
+                }
+            }
+            return
+        }
         guard UserDefaults.standard.bool(forKey: daysTakeArmedKey) else {
             return
         }
@@ -57,6 +70,7 @@ extension Model {
             return
         }
         daysLog("stop: \(reason) from \(file):\(line)")
+        daysTestTakeLive = false
         if DaysPrefs.bool(DaysPrefs.torchDefault, false), streamOverlay.isTorchOn {
             setTorch(on: false)
         }
