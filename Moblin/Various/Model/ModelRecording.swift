@@ -8,6 +8,7 @@ class RecordingProvider: ObservableObject {
 
 private let daysTakeArmedKey = "daysTakeArmed"
 nonisolated(unsafe) private var daysTestTakeLive = false
+nonisolated(unsafe) var daysTorchDark = false
 
 extension Model {
     func daysResumeTakeIfArmed() {
@@ -58,7 +59,11 @@ extension Model {
         DaysPlace.shared.takeStarted()
         DaysTake.shared.begin()
         updateLiveActivity()
-        if DaysPrefs.bool(DaysPrefs.torchDefault, false), !streamOverlay.isTorchOn {
+        /// user-req: the torch never stays lit after a take; it comes back with the next take if it was lit when the last one
+        /// ended (KB, 2026-12-02).
+        if DaysPrefs.bool(DaysPrefs.torchDefault, false) || UserDefaults.standard.bool(forKey: "daysTorchWasOn"),
+           !streamOverlay.isTorchOn
+        {
             setTorch(on: true)
         }
         startYouTubeIfPossible()
@@ -71,7 +76,9 @@ extension Model {
         }
         daysLog("stop: \(reason) from \(file):\(line)")
         daysTestTakeLive = false
-        if DaysPrefs.bool(DaysPrefs.torchDefault, false), streamOverlay.isTorchOn {
+        UserDefaults.standard.set(streamOverlay.isTorchOn || daysTorchDark, forKey: "daysTorchWasOn")
+        daysTorchDark = false
+        if streamOverlay.isTorchOn {
             setTorch(on: false)
         }
         UserDefaults.standard.set(false, forKey: daysTakeArmedKey)

@@ -487,9 +487,20 @@ final class DaysIndex: ObservableObject {
             self.lastStallRestart = Date()
             model.daysRestartRecorder(attachCamera: false)
         }.store(in: &cancellables)
+        NotificationCenter.default.publisher(for: .daysEmptyPause).receive(on: DispatchQueue.main).sink { [weak model] _ in
+            guard let model, model.streamOverlay.isTorchOn else {
+                return
+            }
+            daysTorchDark = true
+            model.setTorch(on: false)
+        }.store(in: &cancellables)
         NotificationCenter.default.publisher(for: .daysEmptyWake).sink { [weak model] _ in
             guard let model, model.isRecording, model.isRecorderRecording else {
                 return
+            }
+            if daysTorchDark {
+                daysTorchDark = false
+                model.setTorch(on: true)
             }
             model.updateRecordingLength(now: Date())
             DaysPhotos.shared.process(url: model.currentRecording?.url())

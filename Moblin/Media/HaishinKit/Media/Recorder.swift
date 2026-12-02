@@ -726,6 +726,7 @@ extension Recorder {
 
 extension Notification.Name {
     static let daysEmptyWake = Notification.Name("daysEmptyWake")
+    static let daysEmptyPause = Notification.Name("daysEmptyPause")
 }
 
 nonisolated(unsafe) var daysRecorderWriting = false
@@ -784,6 +785,7 @@ extension Recorder: AVAssetWriterDelegate {
             case .pause:
                 daysLog(String(format: "sieve: empty since %.0f s, take closed, segments stay on the phone", start))
                 driveUploader.event(type: "empty", detail: "pause")
+                NotificationCenter.default.post(name: .daysEmptyPause, object: nil)
                 driveUploader.recorderStopped()
                 fileHandle = nil
                 return
