@@ -238,6 +238,13 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         let faces = VNDetectFaceRectanglesRequest()
         let humans = VNDetectHumanRectanglesRequest()
         var requests: [VNRequest] = [faces, humans]
+        // science-ref: KB's labels of 48 stretches, 2026-12-02: typing with only hands in frame is kept; hand pose finds hands in
+        // 6 of 6 frames of it and in 0 of 42 frames of the 7 stretches he marked as junk. Body pose fires on empty rooms, so it is not used.
+        let hands = VNDetectHumanHandPoseRequest()
+        hands.maximumHandCount = 2
+        if lock.withLock({ gate.listening(now) }) {
+            requests.append(hands)
+        }
         var aesthetics: VNRequest?
         if #available(iOS 18.0, *), now - lastAesthetics >= 60 {
             aesthetics = VNCalculateImageAestheticsScoresRequest()
@@ -257,7 +264,11 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         }
         let bodies = humans.results ?? []
         bucket.human = max(bucket.human, bodies.map { Float($0.boundingBox.width * $0.boundingBox.height) }.max() ?? 0)
-        let person = !faceBoxes.isEmpty || !bodies.isEmpty
+        let hand = (hands.results ?? []).contains { $0.confidence > 0.5 }
+        if hand {
+            saw("hands", now)
+        }
+        let person = !faceBoxes.isEmpty || !bodies.isEmpty || hand
         bucket.personHits += person ? 1 : 0
         lock.withLock { gate.look(now, person: looked || person ? person : nil) }
         if let aesthetics {
