@@ -728,7 +728,11 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
             if let best = formats.max(by: {
                 $0.formatDescription.dimensions.width < $1.formatDescription.dimensions.width
             }) {
-                return (best, tryFps)
+                /// user-req: bright windows and sky must not burn out (KB, 2026-12-02): of the formats of that size take one
+                /// with extended dynamic range when the camera has it.
+                let width = best.formatDescription.dimensions.width
+                let wide = formats.first { $0.formatDescription.dimensions.width == width && $0.isVideoHDRSupported }
+                return (wide ?? best, tryFps)
             }
         }
         return nil
@@ -748,6 +752,10 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
                 device.activeFormat = format
             }
             device.activeColorSpace = colorSpace
+            if format.isVideoHDRSupported {
+                device.automaticallyAdjustsVideoHDREnabled = true
+            }
+            daysLog("camera \(format.formatDescription.dimensions.width)x\(format.formatDescription.dimensions.height) hdr \(format.isVideoHDRSupported ? "on" : "not supported")")
             device.setLowLightBoost(value: nativeLowLightBoost)
             device.daysConfigureContinuousFocus()
             if useAutoFrameRate {
