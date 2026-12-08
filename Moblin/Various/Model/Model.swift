@@ -1110,11 +1110,10 @@ final class Model: NSObject, ObservableObject {
         if let cameraDevice = preferredCamera(position: .back) {
             (cameraZoomXMinimum, cameraZoomXMaximum) = cameraDevice
                 .getUIZoomRange(hasUltraWideCamera: hasUltraWideBackCamera)
-            if let preset = zoom.backZoomPresets.first {
+            /// user-req: the back camera opens at 1x, never at the ultra wide lens (KB, 2026-12-08).
+            zoom.backX = max(1, cameraZoomXMinimum)
+            if let preset = database.zoom.back.first(where: { $0.x == zoom.backX }) {
                 zoom.backPresetId = preset.id
-                zoom.backX = preset.x
-            } else {
-                zoom.backX = cameraZoomXMinimum
             }
             zoom.x = zoom.backX
         }

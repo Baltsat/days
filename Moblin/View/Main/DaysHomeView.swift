@@ -341,7 +341,6 @@ struct DaysSceneCard: View {
         let present = scene.present
         let main = present.first { !$0.thumbs.isEmpty } ?? present.first
         let others = present.filter { $0.angle != main?.angle }
-        let second = others.first { !$0.thumbs.isEmpty } ?? others.first
         let labels = present.map(\.label).joined(separator: " + ")
         return VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .bottomTrailing) {
@@ -354,18 +353,21 @@ struct DaysSceneCard: View {
                 }
                 .frame(height: height)
                 .frame(maxWidth: .infinity)
-                if let second {
-                    Button {
-                        DaysPlayer.play(angle: second, startMs: scene.startMs)
-                    } label: {
-                        DaysThumb(id: second.thumbs.last, label: second.label)
-                            .frame(width: 84, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.black, lineWidth: 2))
-                            .padding(10)
+                /// user-req: every angle of a scene is on its card, not only the main one (KB, 2026-12-08).
+                HStack(spacing: 6) {
+                    ForEach(others, id: \.angle) { other in
+                        Button {
+                            DaysPlayer.play(angle: other, startMs: scene.startMs)
+                        } label: {
+                            DaysThumb(id: other.thumbs.last, label: other.label)
+                                .frame(width: 84, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.black, lineWidth: 2))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(10)
             }
             .clipShape(RoundedRectangle(cornerRadius: 14))
             Button(action: open) {

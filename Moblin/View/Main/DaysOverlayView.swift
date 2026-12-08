@@ -429,28 +429,130 @@ private struct DaysRecordButton: View {
 private struct DaysZoomPillView: View {
     let model: Model
     @ObservedObject var zoom: Zoom
+    @State private var from: Float?
+    @State private var dial = false
+    @State private var hide = 0
 
-    private func button(_ x: Float, _ label: String) -> some View {
-        let active = abs(zoom.x - x) < 0.25
-        return Button {
-            model.setZoomX(x: x)
-        } label: {
-            Text(label)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(active ? .white : .white.opacity(0.6))
-                .frame(width: 38, height: 38)
-                .background(active ? Color.white.opacity(0.22) : .clear, in: Circle())
+    private var low: Float { model.cameraZoomXMinimum }
+    private var high: Float { min(model.cameraZoomXMaximum, 10) }
+    private var stops: [Float] { ([0.5, 1, 2, 3, 5, 10] as [Float]).filter { $0 >= low - 0.01 && $0 <= high + 0.01 } }
+
+    private func name(_ x: Float) -> String {
+        (x < 1 ? String(format: "%.1f", x).replacingOccurrences(of: "0.", with: ".") : String(format: "%g", (x * 10).rounded() / 10))
+            + "\u{00D7}"
+    }
+
+    private func button(_ x: Float) -> some View {
+        let active = abs(zoom.x - x) < (x < 1 ? 0.2 : 0.25)
+        return Text(active ? name(zoom.x) : name(x).replacingOccurrences(of: "\u{00D7}", with: ""))
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(active ? .yellow : .white.opacity(0.75))
+            .frame(width: 38, height: 38)
+            .background(active ? Color.white.opacity(0.22) : .clear, in: Circle())
+            .contentShape(Circle())
+            .onTapGesture {
+                model.setZoomX(x: x, rate: 8)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+    }
+
+    private func drag(_ width: CGFloat) {
+        let start = from ?? zoom.x
+        if from == nil {
+            from = start
+            withAnimation(.easeOut(duration: 0.15)) { dial = true }
         }
-        .buttonStyle(.plain)
+        hide += 1
+        let x = min(max(start * Float(pow(2, -width / 90)), low), high)
+        let snapped = stops.first { abs(log2($0 / x)) < 0.06 } ?? x
+        if snapped != x, abs(zoom.x - snapped) > 0.001 {
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        }
+        model.setZoomX(x: snapped)
+    }
+
+    private func drop() {
+        from = nil
+        hide += 1
+        let mine = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            if mine == hide {
+                withAnimation(.easeIn(duration: 0.2)) { dial = false }
+            }
+        }
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            button(1, "1\u{00D7}")
-            button(2, "2\u{00D7}")
+            ForEach(stops.filter { $0 <= 2 }, id: \.self) { button($0) }
         }
         .padding(4)
         .daysGlass()
+        .overlay(alignment: .bottom) {
+            if dial {
+                DaysZoomDial(x: zoom.x, low: low, high: high, stops: stops, label: name(zoom.x))
+                    .offset(y: -54)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        /// user-req: sliding on the zoom pill opens a zoom wheel like the iPhone Camera has (KB, 2026-12-08).
+        .simultaneousGesture(DragGesture(minimumDistance: 6)
+            .onChanged { drag($0.translation.width) }
+            .onEnded { _ in drop() })
+    }
+}
+
+private struct DaysZoomDial: View {
+    let x: Float
+    let low: Float
+    let high: Float
+    let stops: [Float]
+    let label: String
+
+    private let radius: CGFloat = 700
+    private let perOctave = 7.37
+
+    private func angle(_ v: Float) -> Double {
+        Double(log2(v / x)) * perOctave
+    }
+
+    private var ticks: [Float] {
+        let first = Int((log2(low) * 10).rounded(.up))
+        let last = Int((log2(high) * 10).rounded(.down))
+        return first > last ? [] : (first...last).map { pow(2, Float($0) / 10) }
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ForEach(ticks, id: \.self) { v in
+                Rectangle()
+                    .fill(.white.opacity(0.55))
+                    .frame(width: 1, height: 7)
+                    .offset(y: 26)
+                    .rotationEffect(.degrees(angle(v)), anchor: UnitPoint(x: 0.5, y: radius / 7))
+            }
+            ForEach(stops, id: \.self) { v in
+                VStack(spacing: 2) {
+                    Text(v < 1 ? ".5" : String(format: "%g", v))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Rectangle().fill(.white).frame(width: 2, height: 11)
+                }
+                .offset(y: 8)
+                .rotationEffect(.degrees(angle(v)), anchor: UnitPoint(x: 0.5, y: radius / 27))
+            }
+            Rectangle().fill(.yellow).frame(width: 2, height: 30).offset(y: 6)
+            Text(label)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.yellow)
+                .offset(y: -14)
+        }
+        .frame(width: 300, height: 54, alignment: .top)
+        .background(.black.opacity(0.45), in: Capsule())
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
+                                     .init(color: .black, location: 0.82), .init(color: .clear, location: 1)],
+                             startPoint: .leading, endPoint: .trailing).padding(.top, -30))
     }
 }
 
