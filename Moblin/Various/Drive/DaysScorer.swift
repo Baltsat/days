@@ -30,6 +30,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var reference: [Float] = []
     private var noise: Float = 0
     private var soundFloor: Float = 0
+    private var heardRms: Float = -120
     private var lastVision = 0.0
     private var bucket = Bucket()
     private var minute = Cost()
@@ -149,10 +150,30 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         guard enabled, listening || now.truncatingRemainder(dividingBy: 10) < 2 else {
             return
         }
+        /// user-req: the filter must hear when the phone is hot (KB, 2026-12-09). On 2026-12-08 the hot XS Max heard nothing for whole
+        /// takes (rms -120) because loudness was measured behind the same queue as the classifier, so no empty stretch could be cut.
+        /// Loudness is now measured here, on every offered buffer, and wakes the gate by itself. A buffer the classifier had to skip
+        /// counts as "not heard" only when it was louder than the room, or could not be measured.
+        let level = Self.level(sampleBuffer)
+        var loud = level == nil
+        if let level {
+            lock.withLock {
+                heardRms = max(heardRms, level)
+                if soundFloor == 0 {
+                    soundFloor = level
+                }
+                loud = level > soundFloor + 6
+                if level > soundFloor + 15, level > -70 {
+                    seen["sound"] = now
+                    gate.active(now)
+                }
+                soundFloor += (level - soundFloor) * (level < soundFloor ? 0.05 : 0.005)
+            }
+        }
         let accept: Bool = lock.withLock {
             guard audioBacklog < (listening ? 96 : 8) else {
                 skipped += 1
-                if listening {
+                if listening, loud {
                     gate.deaf(now)
                 }
                 return false
@@ -306,21 +327,6 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                 try? analyzer?.add(request, withObserver: self)
             }
         }
-        if let data = pcm.floatChannelData?[0] {
-            var sum: Float = 0
-            for i in 0 ..< Int(pcm.frameLength) {
-                sum += data[i] * data[i]
-            }
-            let rms = 10 * log10(max(sum / Float(max(pcm.frameLength, 1)), 1e-12))
-            bucket.rms = max(bucket.rms, rms)
-            if soundFloor == 0 {
-                soundFloor = rms
-            }
-            if rms > soundFloor + 15, rms > -70 {
-                saw("sound", t)
-            }
-            soundFloor += (rms - soundFloor) * (rms < soundFloor ? 0.05 : 0.005)
-        }
         analyzer?.analyze(pcm, atAudioFramePosition: audioFrames)
         audioFrames += AVAudioFramePosition(pcm.frameLength)
         minute.audio += CACurrentMediaTime() - t
@@ -329,6 +335,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private func flush(force: Bool) {
         let now = CACurrentMediaTime()
         if bucket.frames > 0, force || now - bucket.start >= 60 {
+            bucket.rms = lock.withLock { let v = heardRms; heardRms = -120; return v }
             let sharp = bucket.sharp.isEmpty ? -1 : bucket.sharp.sorted()[bucket.sharp.count / 2]
             var detail = String(format: "{\"faces\":%d,\"face\":%.4f,\"human\":%.4f,\"speech\":%.2f,\"rms\":%.0f,\"sharp\":%.1f,\"luma\":%.0f,\"motion\":%.1f,\"face_share\":%.2f,\"speech_share\":%.2f,\"changes\":%d,\"hot\":%@",
                                 bucket.faces, bucket.face, bucket.human, bucket.speech, bucket.rms, sharp,
@@ -394,6 +401,43 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         }
         let count = Float(grid * grid)
         return (sum / count, laplacian / count, samples)
+    }
+
+    private static func level(_ sampleBuffer: CMSampleBuffer) -> Float? {
+        guard let asbd = sampleBuffer.formatDescription?.audioStreamBasicDescription, asbd.mFormatID == kAudioFormatLinearPCM,
+              let block = sampleBuffer.dataBuffer
+        else {
+            return nil
+        }
+        var length = 0
+        var pointer: UnsafeMutablePointer<CChar>?
+        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &pointer) == noErr,
+              let pointer, length > 0
+        else {
+            return nil
+        }
+        var sum: Float = 0
+        var count = 0
+        let isFloat = asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0
+        if isFloat, asbd.mBitsPerChannel == 32 {
+            count = length / 4
+            pointer.withMemoryRebound(to: Float.self, capacity: count) { p in
+                for i in 0 ..< count {
+                    sum += p[i] * p[i]
+                }
+            }
+        } else if !isFloat, asbd.mBitsPerChannel == 16 {
+            count = length / 2
+            pointer.withMemoryRebound(to: Int16.self, capacity: count) { p in
+                for i in 0 ..< count {
+                    let v = Float(p[i]) / 32768
+                    sum += v * v
+                }
+            }
+        } else {
+            return nil
+        }
+        return count > 0 ? 10 * log10(max(sum / Float(count), 1e-12)) : nil
     }
 
     private func pcm(_ sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
