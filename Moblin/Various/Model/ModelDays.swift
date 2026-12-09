@@ -229,37 +229,29 @@ extension Model {
             return
         }
         daysHeatCoolSince = nil
-        guard state == .critical, Date().timeIntervalSince(daysHeatStepAt) > 30 else {
+        /// user-req: heat alone does not lower the recording; a hot phone keeps its full frame rate. Only a phone that stays at the
+        /// top heat level gets a small step (60 -> 50 after 3 min, 50 -> 30 after 10 more), and resolution and bitrate are never
+        /// lowered: better the app lags or dies than it records badly (KB, 2026-12-09).
+        guard state == .critical else {
+            daysHeatCriticalSince = nil
+            return
+        }
+        let since = daysHeatCriticalSince ?? Date()
+        daysHeatCriticalSince = since
+        guard Date().timeIntervalSince(since) > 180, Date().timeIntervalSince(daysHeatStepAt) > 600 else {
             return
         }
         daysHeatDegradeStep(state)
     }
 
     private func daysHeatDegradeStep(_ state: ProcessInfo.ThermalState) {
-        if !daysHeatFpsReduced {
+        let lower = stream.fps > 50 ? 50 : 30
+        if stream.fps > lower {
             daysHeatStepAt = Date()
             daysHeatFpsReduced = true
-            daysHeatOriginalFps = stream.fps
-            let lower = max(15, stream.fps / 2)
+            daysHeatOriginalFps = daysHeatOriginalFps ?? stream.fps
             daysLog("heat: fps \(stream.fps) -> \(lower) thermal=\(state.rawValue)")
             setStreamFps(fps: lower)
-        } else if !daysHeatQualityReduced, let applied = DaysQuality.shared.applied, applied != .allDay {
-            daysHeatStepAt = Date()
-            daysHeatQualityReduced = true
-            let sameResolution = applied.values.resolution == DaysPreset.allDay.values.resolution
-            DaysQuality.shared.applied = .allDay
-            DaysQuality.shared.reason = "hot"
-            daysLog("heat: quality \(applied.short) -> \(DaysPreset.allDay.short) thermal=\(state.rawValue)")
-            daysApplyPreset(.allDay, reload: false)
-            if daysHeatFpsReduced {
-                daysHeatOriginalFps = stream.fps
-            }
-            let fps = daysHeatFpsReduced ? max(15, stream.fps / 2) : nil
-            if sameResolution {
-                setStreamFps(fps: fps)
-            } else {
-                daysRollResolution { if let fps { self.setStreamFps(fps: fps) } }
-            }
         } else if !daysHeatFaceOff, daysFaceOn {
             daysHeatStepAt = Date()
             daysHeatFaceOff = true
@@ -317,6 +309,7 @@ extension Model {
 
     func daysTakeEnded() {
         daysHeatStepAt = .distantPast
+        daysHeatCriticalSince = nil
         daysHeatCoolSince = nil
         daysHeatFpsReduced = false
         daysHeatQualityReduced = false
@@ -333,6 +326,7 @@ extension Model {
 @MainActor private var daysCameraStale = false
 
 @MainActor private var daysHeatStepAt = Date.distantPast
+@MainActor private var daysHeatCriticalSince: Date?
 @MainActor private var daysHeatCoolSince: Date?
 @MainActor private var daysHeatFpsReduced = false
 @MainActor private var daysHeatQualityReduced = false
