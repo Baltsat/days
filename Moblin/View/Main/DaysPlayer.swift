@@ -52,12 +52,25 @@ enum DaysPlayer {
         }
     }
 
-    static func play(angle: DaysAngle, startMs: Int64, at seconds: Double? = nil) {
+    static func play(angle: DaysAngle, startMs: Int64, at seconds: Double? = nil, asked: Bool = false) {
         let youtube = angle.youtube.flatMap { id in
             URL(string: "https://youtu.be/\(id)?t=\(angle.youtubeOffset + Int(seconds ?? 0))")
         }
         if let youtube {
             UIApplication.shared.open(youtube)
+            return
+        }
+        /// user-req: a tap opens YouTube; when the take is not on YouTube yet the app says so, and playing the copy from the phone
+        /// or from Drive is a choice, not a silent switch (KB, 2026-12-09).
+        guard asked else {
+            let alert = UIAlertController(title: "Not on YouTube yet",
+                                          message: "This take is still on its way to YouTube. You can play the original now.",
+                                          preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Play the original", style: .default) { _ in
+                play(angle: angle, startMs: startMs, at: seconds, asked: true)
+            })
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            topController()?.present(alert, animated: true)
             return
         }
         if angle.angle == "phone", let local = DaysIndex.shared.localURL(startMs: startMs) {
