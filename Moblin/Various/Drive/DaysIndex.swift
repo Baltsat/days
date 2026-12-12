@@ -979,18 +979,12 @@ final class DaysIndex: ObservableObject {
         if episode.id == today.id, recordingNow {
             return DaysVerdict(text: "\u{25CF} Recording", tone: .red)
         }
-        let left = episode.id == today.id ? totalLeft : episode.leftBytes
+        // user-req: no upload status on screen; uploads are the app's and the agent's job, not KB's (KB, 2026-12-12).
         if episode.failed > 0 {
             return DaysVerdict(text: "\u{26A0} \(episode.failed) failed start\(episode.failed == 1 ? "" : "s")",
                                tone: .amber)
         }
-        if left > 0 {
-            if Date().timeIntervalSince(progressAt) > 30 * 60 {
-                return DaysVerdict(text: "\u{25CF} Uploads stuck", tone: .amber)
-            }
-            return DaysVerdict(text: "", tone: .quiet)
-        }
-        return DaysVerdict(text: "\u{2713} All safe", tone: .green)
+        return DaysVerdict(text: "", tone: .quiet)
     }
 
     func scene(_ id: String) -> (DaysScene, DaysEpisode)? {

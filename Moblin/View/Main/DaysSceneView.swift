@@ -67,11 +67,7 @@ struct DaysSceneView: View {
             parts.append("YouTube")
         }
         if angle.bytes > 0 {
-            if angle.uploaded >= angle.bytes {
-                parts.append("Drive \(daysSize(angle.bytes)) \u{2713}")
-            } else {
-                parts.append("Drive \u{2191} \(Int(100 * Double(angle.uploaded) / Double(angle.bytes)))%")
-            }
+            parts.append(daysSize(angle.bytes))
         }
         return parts.isEmpty ? "Recording" : parts.joined(separator: " \u{00B7} ")
     }
