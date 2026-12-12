@@ -441,7 +441,7 @@ final class DaysIndex: ObservableObject {
         guard self.model == nil else {
             return
         }
-        daysLog("build titles-shorts-nav season1=2026-10-19")
+        daysLog("build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") tz=\(TimeZone.current.identifier) season1=2026-10-19")
         daysLogBackgroundSettings()
         self.model = model
         #if DEBUG

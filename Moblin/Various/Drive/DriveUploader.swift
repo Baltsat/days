@@ -110,6 +110,7 @@ private struct DriveSidecar: Encodable {
     let startMs: Int64
     let endMs: Int64?
     let tz = "Asia/Makassar"
+    let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
     let device: String
     let video: Video
     let audio = Audio()
@@ -122,6 +123,7 @@ private struct DriveSidecar: Encodable {
         case startMs = "start_ms"
         case endMs = "end_ms"
         case tz
+        case build
         case device
         case video
         case audio
