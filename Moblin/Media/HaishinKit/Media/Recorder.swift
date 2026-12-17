@@ -300,7 +300,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             recorder: audio: Append failed with \(writer.error?.localizedDescription ?? "") \
             (status: \(writer.status))
             """)
-            daysLog("recorder audio append failed \(writer.error?.localizedDescription ?? "") status=\(writer.status.rawValue)")
+            daysLog("recorder audio append failed \(writer.error?.localizedDescription ?? "") status=\(writer.status.rawValue) \(String(describing: writer.error))")
             stopRunningInternal()
             return false
         }
@@ -396,7 +396,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             recorder: video: Append failed with \(writer.error?.localizedDescription ?? "") \
             (status: \(writer.status))
             """)
-            daysLog("recorder video append failed \(writer.error?.localizedDescription ?? "") status=\(writer.status.rawValue)")
+            daysLog("recorder video append failed \(writer.error?.localizedDescription ?? "") status=\(writer.status.rawValue) \(String(describing: writer.error))")
             stopRunningInternal()
         }
     }

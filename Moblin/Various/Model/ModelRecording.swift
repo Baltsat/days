@@ -147,7 +147,11 @@ extension Model {
         daysWatchGeneration += 1
         let generation = daysWatchGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 1 ? 7 : attempt == 2 ? 4 : 15)) {
-            guard generation == daysWatchGeneration, self.isRecording, self.isRecorderRecording, !daysRecorderWriting else {
+            guard generation == daysWatchGeneration, self.isRecording, self.isRecorderRecording else {
+                return
+            }
+            guard !daysRecorderWriting else {
+                self.daysWatchWriter(generation: generation)
                 return
             }
             daysLog("recorder: not writing (attempt \(attempt), \(daysRecorderInputs))")
@@ -160,6 +164,24 @@ extension Model {
                 return
             }
             self.daysWatchRecorder(attempt: attempt + 1)
+        }
+    }
+
+    /// On 2026-12-17 the file writer failed five minutes into a take ("video append failed status=3"). Nothing restarted it:
+    /// the take stayed on for 25 more minutes and recorded nothing. A writer that stops in the middle of a take now ends that
+    /// take and starts a new one at once.
+    private func daysWatchWriter(generation: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard generation == daysWatchGeneration, self.isRecording, self.isRecorderRecording else {
+                return
+            }
+            guard !daysRecorderWriting else {
+                self.daysWatchWriter(generation: generation)
+                return
+            }
+            daysLog("recorder: writer stopped in the middle of a take, starting a new take")
+            self.stopRecording(reason: "writer stopped")
+            self.startRecording()
         }
     }
 
