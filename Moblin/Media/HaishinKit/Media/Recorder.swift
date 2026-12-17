@@ -70,7 +70,11 @@ final class Recorder: NSObject, @unchecked Sendable {
     private var audioWriterInput: (any WriterInput)?
     private var videoWriterInput: (any WriterInput)?
     private var firstVideoAt: CMTime = .invalid
-    private var silentAudio = false
+    private var silentAudio = false {
+        didSet {
+            daysRecorderSilent = silentAudio
+        }
+    }
     private var silentStart = false
     private var micBackAt: Date?
     private var lastAudioAt: CMTime = .invalid
@@ -730,6 +734,7 @@ extension Notification.Name {
 }
 
 nonisolated(unsafe) var daysRecorderWriting = false
+nonisolated(unsafe) var daysRecorderSilent = false
 nonisolated(unsafe) var daysRecorderInputs = ""
 let daysFallbackBitrateKey = "daysFallbackBitrate"
 

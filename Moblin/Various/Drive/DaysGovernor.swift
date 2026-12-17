@@ -106,9 +106,9 @@ final class DaysGovernor: @unchecked Sendable {
             let sentRate = Int(Double(sent) / interval)
             sent = 0
             tickAt = Date()
-            if thermal == .critical {
+            if thermal == .critical || thermal == .serious {
                 rate = 0
-            } else if delta > 0 || thermal == .serious {
+            } else if delta > 0 {
                 rate = max(rate / 2, Self.minRate)
             } else if charging {
                 rate = min(max(rate * 2, Self.startRate), Self.chargingMaxRate)

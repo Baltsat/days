@@ -182,6 +182,25 @@ final class AudioUnit: NSObject, @unchecked Sendable {
                                                selector: #selector(sessionInterruptionEnded),
                                                name: .AVCaptureSessionInterruptionEnded,
                                                object: session)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(sessionRuntimeError),
+                                               name: .AVCaptureSessionRuntimeError,
+                                               object: session)
+    }
+
+    @objc
+    private func sessionRuntimeError(_ notification: NSNotification) {
+        let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError
+        daysLog("mic: capture session error \(String(describing: error)), starting it again")
+        processorControlQueue.asyncAfter(deadline: .now() + .milliseconds(500)) {
+            if self.wantsRunning, !self.session.isRunning {
+                self.session.startRunning()
+            }
+        }
+    }
+
+    var daysState: String {
+        "running=\(session.isRunning) interrupted=\(session.isInterrupted) inputs=\(session.inputs.count) dropped=\(numberOfDiscardedSampleBuffers)"
     }
 
     private var inputSourceFormat: AudioStreamBasicDescription? {
@@ -194,7 +213,10 @@ final class AudioUnit: NSObject, @unchecked Sendable {
         }
     }
 
+    private var wantsRunning = false
+
     func startRunning() {
+        wantsRunning = true
         session.startRunning()
         processorPipelineQueue.async {
             self.isOutputtingSilence = false
@@ -202,6 +224,7 @@ final class AudioUnit: NSObject, @unchecked Sendable {
     }
 
     func stopRunning() {
+        wantsRunning = false
         session.stopRunning()
         processorPipelineQueue.async {
             self.silenceTimer.stop()
@@ -213,6 +236,7 @@ final class AudioUnit: NSObject, @unchecked Sendable {
     private func sessionWasInterrupted(_ notification: NSNotification) {
         let reason = notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int
         logger.info("audio-unit: Capture session interrupted with reason \(reason ?? -1)")
+        daysLog("mic: capture session interrupted reason=\(reason ?? -1)")
         processorPipelineQueue.async { [weak self] in
             self?.silenceTimer.startPeriodic(interval: 0.1, initial: 0) { [weak self] in
                 self?.outputSilenceWhileInterrupted()
@@ -223,6 +247,7 @@ final class AudioUnit: NSObject, @unchecked Sendable {
     @objc
     private func sessionInterruptionEnded(_: NSNotification) {
         logger.info("audio-unit: Capture session interruption ended")
+        daysLog("mic: capture session interruption ended")
         processorPipelineQueue.async {
             self.silenceTimer.stop()
         }
@@ -444,9 +469,15 @@ final class AudioUnit: NSObject, @unchecked Sendable {
             seconds: delay,
             preferredTimescale: presentationTimeStamp.timescale
         )
-        guard presentationTimeStamp > latestSampleBufferAppendTime else {
-            numberOfDiscardedSampleBuffers += 1
-            return
+        if presentationTimeStamp <= latestSampleBufferAppendTime {
+            /// One sound buffer with a time far in the future made every later buffer "old", and the mic stayed dropped for
+            /// the rest of the take with nothing in the log. A buffer over 1 s behind now moves the time back instead.
+            let back = (latestSampleBufferAppendTime - presentationTimeStamp).seconds
+            guard back > 1 else {
+                numberOfDiscardedSampleBuffers += 1
+                return
+            }
+            daysLog(String(format: "mic: sound time went back by %.1f s, going on from the new time", back))
         }
         if numberOfDiscardedSampleBuffers > 0 {
             logger.info(

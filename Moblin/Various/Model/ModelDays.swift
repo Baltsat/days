@@ -55,6 +55,7 @@ extension Model {
         applyDaysFocusMigration()
         daysObserveSubjectArea()
         daysObserveLifecycle()
+        daysObserveAudio()
         daysPickStereoMic()
         applyDaysPendingPreset()
         daysAutoPreset()
@@ -576,6 +577,24 @@ extension Model {
                 MainActor.assumeIsolated {
                     self.daysCameraOff(detail == "background" ? true : detail == "active" ? false : nil)
                 }
+            }
+        }
+    }
+
+    func daysObserveAudio() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+            let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 99
+            let reason = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt ?? 99
+            daysLog("mic: audio session interruption type=\(type) reason=\(reason)")
+        }
+        center.addObserver(forName: AVAudioSession.mediaServicesWereLostNotification, object: nil, queue: .main) { _ in
+            daysLog("mic: media services lost")
+        }
+        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
+            daysLog("mic: media services reset, setting the mic up again")
+            MainActor.assumeIsolated {
+                self.reloadAudioSession()
             }
         }
     }

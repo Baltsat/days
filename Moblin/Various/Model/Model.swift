@@ -1285,8 +1285,18 @@ final class Model: NSObject, ObservableObject {
         }
         if isAppActive {
             media.setShowCameraPreview(updateShowCameraPreview())
+            if daysDim.dimmed {
+                disableScreenPreview()
+            } else {
+                maybeEnableScreenPreview()
+            }
         } else if pictureInPictureEnabled() {
             media.setShowCameraPreview(false)
+        } else {
+            /// On 2026-12-17 iOS killed the app on its way to the background (0x8BADF00D): the system picture of the screen
+            /// waited over 10 s for the live preview on a hot phone. The preview is now empty before the app leaves the screen.
+            disableScreenPreview()
+            streamPreviewView.layer.flushAndRemoveImage()
         }
     }
 

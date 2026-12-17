@@ -519,6 +519,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
             return
         }
         let message = error._nsError.localizedFailureReason ?? "\(error.code)"
+        daysLog("camera: capture session error \(error._nsError), starting it again")
         processor?.delegate.streamVideoCaptureSessionError(message)
         processorControlQueue.asyncAfter(deadline: .now() + .milliseconds(500)) {
             if self.isRunning {
@@ -567,14 +568,16 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
     }
 
     @objc
-    private func sessionWasInterrupted(_: Notification) {
+    private func sessionWasInterrupted(_ notification: Notification) {
         logger.debug("video-unit: Session interruption started")
+        daysLog("camera: capture session interrupted reason=\(notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int ?? -1)")
         delegate?.videoCaptureSessionWasInterrupted()
     }
 
     @objc
     private func sessionInterruptionEnded(_: Notification) {
         logger.debug("video-unit: Session interruption ended")
+        daysLog("camera: capture session interruption ended")
     }
 
     private func findVideoFormat(

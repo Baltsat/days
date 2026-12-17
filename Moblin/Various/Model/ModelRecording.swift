@@ -176,6 +176,7 @@ extension Model {
                 return
             }
             guard !daysRecorderWriting else {
+                self.daysWatchMic()
                 self.daysWatchWriter(generation: generation)
                 return
             }
@@ -183,6 +184,24 @@ extension Model {
             self.stopRecording(reason: "writer stopped")
             self.startRecording()
         }
+    }
+
+    /// On 2026-12-17 the mic stopped twice in the middle of a take (07:17 and 12:22, a hot phone) and never came back: the
+    /// take went on with silence. A mic that gives no sound for 6 s is now set up again, then every 20 s until sound returns.
+    private func daysWatchMic() {
+        guard daysRecorderSilent else {
+            daysMicSilentChecks = 0
+            return
+        }
+        daysMicSilentChecks += 1
+        guard daysMicSilentChecks >= 2, Date().timeIntervalSince(daysMicRestartAt) > 20 else {
+            return
+        }
+        daysMicRestartAt = Date()
+        let audio = AVAudioSession.sharedInstance()
+        let state = media.getProcessor()?.audio.daysState ?? "-"
+        daysLog("mic: no sound in the take, setting the mic up again (\(state) inputs=\(audio.currentRoute.inputs.map(\.portType.rawValue)) other=\(audio.isOtherAudioPlaying) thermal=\(ProcessInfo.processInfo.thermalState.rawValue))")
+        reloadAudioSession()
     }
 
     func daysRestartRecorder(attachCamera: Bool) {
@@ -202,6 +221,8 @@ extension Model {
 
 @MainActor private var daysNextAttempt = 1
 @MainActor private var daysWatchGeneration = 0
+@MainActor private var daysMicSilentChecks = 0
+@MainActor private var daysMicRestartAt = Date.distantPast
 
 extension Model {
 
