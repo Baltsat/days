@@ -63,6 +63,14 @@ enum DaysPlayer {
         /// user-req: a tap opens YouTube; when the take is not on YouTube yet the app says so, and playing the copy from the phone
         /// or from Drive is a choice, not a silent switch (KB, 2026-12-09).
         guard asked else {
+            guard angle.driveId != nil || (angle.angle == "phone" && DaysIndex.shared.localURL(startMs: startMs) != nil) else {
+                let alert = UIAlertController(title: "Not uploaded yet",
+                                              message: "This take is still on the device that recorded it. It opens here when its upload ends.",
+                                              preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "OK", style: .cancel))
+                topController()?.present(alert, animated: true)
+                return
+            }
             let alert = UIAlertController(title: "Not on YouTube yet",
                                           message: "This take is still on its way to YouTube. You can play the original now.",
                                           preferredStyle: .alert)
