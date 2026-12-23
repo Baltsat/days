@@ -189,7 +189,7 @@ extension Model {
     /// On 2026-12-17 the mic stopped twice in the middle of a take (07:17 and 12:22, a hot phone) and never came back: the
     /// take went on with silence. A mic that gives no sound for 6 s is now set up again, then every 20 s until sound returns.
     private func daysWatchMic() {
-        guard daysRecorderSilent else {
+        guard daysRecorderSilent || Date().timeIntervalSince(daysMicHeardAt) > 6 else {
             daysMicSilentChecks = 0
             return
         }
@@ -197,11 +197,24 @@ extension Model {
         guard daysMicSilentChecks >= 2, Date().timeIntervalSince(daysMicRestartAt) > 20 else {
             return
         }
+        daysReviveMic()
+    }
+
+    func daysReviveMic() {
         daysMicRestartAt = Date()
         let audio = AVAudioSession.sharedInstance()
         let state = media.getProcessor()?.audio.daysState ?? "-"
-        daysLog("mic: no sound in the take, setting the mic up again (\(state) inputs=\(audio.currentRoute.inputs.map(\.portType.rawValue)) other=\(audio.isOtherAudioPlaying) thermal=\(ProcessInfo.processInfo.thermalState.rawValue))")
-        reloadAudioSession()
+        daysLog("mic: no sound in the take, setting the mic up again (\(state) inputs=\(audio.currentRoute.inputs.map(\.portType.rawValue)) other=\(audio.isOtherAudioPlaying) thermal=\(ProcessInfo.processInfo.thermalState.rawValue) active=\(isAppActive))")
+        guard !isAppActive else {
+            reloadAudioSession()
+            return
+        }
+        guard let unit = media.getProcessor()?.audio else {
+            return
+        }
+        processorControlQueue.async {
+            daysLog("mic: set up again in the background: \(unit.daysRevive())")
+        }
     }
 
     func daysRestartRecorder(attachCamera: Bool) {

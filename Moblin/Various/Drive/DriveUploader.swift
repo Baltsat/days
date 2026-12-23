@@ -220,6 +220,14 @@ private final class DriveSession {
         (try? FileManager.default.attributesOfItem(atPath: tailUrl(index).path)[.size] as? Int) ?? 0
     }
 
+    /// A take cut off by an empty battery ends at its last write, not when the app is next opened (2026-12-20: 85 min read as 200).
+    func lastWriteMs() -> Int64? {
+        let written = (try? FileManager.default.attributesOfItem(atPath: tailUrl(tailIndex).path)[.modificationDate] as? Date)
+            .map { Int64($0.timeIntervalSince1970 * 1000) }
+        let last = max(written ?? 0, manifest.events.map(\.tMs).max() ?? 0)
+        return last > manifest.startMs ? last : nil
+    }
+
     func pruneParts() {
         save()
         let first = Int(manifest.acked) / drivePartSize
@@ -538,7 +546,7 @@ private actor DriveEngine {
             if !manifest.closed, !manifest.fromFile {
                 let tailSize = session.tailSize(session.tailIndex)
                 session.manifest.closed = true
-                session.manifest.endMs = nowMs()
+                session.manifest.endMs = session.lastWriteMs() ?? nowMs()
                 session.manifest.bytesTotal = Int64(session.tailIndex * drivePartSize + tailSize)
                 session.save()
             }

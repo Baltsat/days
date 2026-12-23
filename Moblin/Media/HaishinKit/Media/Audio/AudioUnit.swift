@@ -199,6 +199,23 @@ final class AudioUnit: NSObject, @unchecked Sendable {
         }
     }
 
+    /// On 2026-12-20 the mic was taken away one second after the phone was locked and never came back: 64 minutes of zeros. The old
+    /// repair switched the audio session off first, and iOS does not let an app in the background switch it on again. This one
+    /// never switches it off. Runs on processorControlQueue.
+    func daysRevive() -> String {
+        var result = "ok"
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            result = "\((error as NSError).code)"
+        }
+        if wantsRunning {
+            session.stopRunning()
+            session.startRunning()
+        }
+        return result
+    }
+
     var daysState: String {
         "running=\(session.isRunning) interrupted=\(session.isInterrupted) inputs=\(session.inputs.count) dropped=\(numberOfDiscardedSampleBuffers)"
     }
@@ -490,6 +507,9 @@ final class AudioUnit: NSObject, @unchecked Sendable {
         }
         latestSampleBufferAppendTime = presentationTimeStamp
         if let audioLevel = measurement.input(sampleBuffer: sampleBuffer) {
+            if muted || audioLevel > defaultAudioLevel {
+                daysMicHeardAt = Date()
+            }
             let numberOfAudioChannels = Int(
                 sampleBuffer.formatDescription?.numberOfAudioChannels() ?? 0
             )

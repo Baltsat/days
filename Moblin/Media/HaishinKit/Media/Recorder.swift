@@ -735,6 +735,9 @@ extension Notification.Name {
 
 nonisolated(unsafe) var daysRecorderWriting = false
 nonisolated(unsafe) var daysRecorderSilent = false
+/// The last time the mic gave a sound that is not pure zeros. While iOS holds the mic, AudioUnit feeds zeros to the recorder, so
+/// the recorder alone cannot tell a dead mic from a working one.
+nonisolated(unsafe) var daysMicHeardAt = Date()
 nonisolated(unsafe) var daysRecorderInputs = ""
 let daysFallbackBitrateKey = "daysFallbackBitrate"
 

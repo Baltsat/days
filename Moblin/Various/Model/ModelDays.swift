@@ -576,6 +576,9 @@ extension Model {
                 driveUploader.event(type: "app", detail: detail)
                 MainActor.assumeIsolated {
                     self.daysCameraOff(detail == "background" ? true : detail == "active" ? false : nil)
+                    if detail == "active", self.isRecording, Date().timeIntervalSince(daysMicHeardAt) > 6 {
+                        self.daysReviveMic()
+                    }
                 }
             }
         }
@@ -587,6 +590,13 @@ extension Model {
             let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 99
             let reason = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt ?? 99
             daysLog("mic: audio session interruption type=\(type) reason=\(reason)")
+            if type == AVAudioSession.InterruptionType.ended.rawValue {
+                MainActor.assumeIsolated {
+                    if self.isRecording {
+                        self.daysReviveMic()
+                    }
+                }
+            }
         }
         center.addObserver(forName: AVAudioSession.mediaServicesWereLostNotification, object: nil, queue: .main) { _ in
             daysLog("mic: media services lost")
