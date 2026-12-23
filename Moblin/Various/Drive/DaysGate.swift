@@ -15,6 +15,13 @@ struct DaysGate {
     /// 90 s loses 1 word and 10 s of a person.
     var drop = 120.0
     var alive = 3.0
+    /// user-req: KB lying on a sofa for an hour is not content; a short piece of it is, as an insert (KB, 2026-12-24). A person who keeps
+    /// one pose with nobody talking, singing, playing or typing is kept for 5 minutes; the rest goes to the side file like an empty
+    /// stretch. KB marked quiet still stretches of 140-300 s as "keep", so shorter ones are never touched.
+    var still = 300.0
+    private(set) var stillSince = 0.0
+    private(set) var posedAt = 0.0
+    private(set) var voicedAt = 0.0
     private(set) var lastActive = 0.0
     private(set) var lastTick = 0.0
     private(set) var emptySince = 0.0
@@ -30,7 +37,34 @@ struct DaysGate {
         isEmpty(now) && now - lastActive > drop && now - lastDeaf > drop
     }
 
+    mutating func voice(_ now: Double) {
+        voicedAt = now
+        stillSince = stillSince > 0 ? now : 0
+    }
+
+    mutating func pose(_ now: Double, same: Bool) {
+        if !same || stillSince == 0 || now - posedAt > fresh {
+            stillSince = now
+        }
+        posedAt = now
+    }
+
+    func wantsPose(_ now: Double) -> Bool {
+        now - voicedAt > empty
+    }
+
+    func isStill(_ now: Double) -> Bool {
+        stillSince > 0 && now - stillSince > empty && now - posedAt < fresh && now - lastTick < alive
+    }
+
+    func canTrim(_ now: Double) -> Bool {
+        isStill(now) && now - stillSince > still && now - lastDeaf > drop
+    }
+
     mutating func reset(_ now: Double) {
+        stillSince = 0
+        posedAt = 0
+        voicedAt = now
         lastActive = now
         lastDeaf = now
         lastTick = 0
@@ -63,11 +97,11 @@ struct DaysGate {
     }
 
     func wantsLook(_ now: Double, last: Double) -> Bool {
-        now - lastActive > 8 && now - last >= 10
+        (now - lastActive > 8 || isStill(now)) && now - last >= 10
     }
 
     func listening(_ now: Double) -> Bool {
-        now - lastActive > quiet
+        now - lastActive > quiet || isStill(now)
     }
 
     func isEmpty(_ now: Double) -> Bool {

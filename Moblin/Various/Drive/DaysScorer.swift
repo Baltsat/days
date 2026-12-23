@@ -30,6 +30,11 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var reference: [Float] = []
     private var noise: Float = 0
     private var soundFloor: Float = 0
+    private var pose: [Bool] = []
+    /// Sounds of someone doing something: a still person who makes one is not trimmed. Music is not in the list: a cafe's background music
+    /// scored 0.65-0.92 (guitar up to 0.73) in 12 of 12 samples of KB's hour on the sofa, while singing stayed under 0.4.
+    static let voices = ["speech", "whispering", "singing", "humming", "rapping", "laughter", "crying_sobbing", "shout", "typing",
+                         "typing_computer_keyboard"]
     private var heardRms: Float = -120
     private var lastVision = 0.0
     private var bucket = Bucket()
@@ -81,6 +86,11 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     var droppable: Bool {
         let now = CACurrentMediaTime()
         return lock.withLock { gate.canDrop(now) } && Self.enabled
+    }
+
+    var trimmable: Bool {
+        let now = CACurrentMediaTime()
+        return lock.withLock { gate.canTrim(now) } && Self.enabled
     }
 
     var shot: String {
@@ -200,6 +210,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             self.analyzerFormat = nil
             self.previous = []
             self.reference = []
+            self.pose = []
             self.lastVision = 0
             self.bucket = Bucket()
         }
@@ -223,6 +234,9 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                 bucket.motion = max(bucket.motion, step)
                 if step > 10 {
                     saw("motion", now)
+                }
+                if step > 20 {
+                    lock.withLock { gate.voice(now) }
                 }
                 let fromReference = Self.diff(samples, reference)
                 if fromReference > max(6, noise * 3) {
@@ -290,13 +304,17 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             saw("hands", now)
         }
         var person = !faceBoxes.isEmpty || !bodies.isEmpty || hand
-        if !person, looked, lock.withLock({ gate.listening(now) }) {
+        if looked, lock.withLock({ person ? gate.wantsPose(now) : gate.listening(now) }) {
             t = CACurrentMediaTime()
-            person = DaysPerson.lying(VNImageRequestHandler(cvPixelBuffer: image, options: [:]))
+            let (found, outline) = DaysPerson.look(VNImageRequestHandler(cvPixelBuffer: image, options: [:]))
             minute.vision += CACurrentMediaTime() - t
-            if person {
+            if !person, found {
+                person = true
                 saw("body", now)
             }
+            let same = DaysPerson.overlap(outline, pose) >= 0.5
+            pose = same ? pose : outline
+            lock.withLock { gate.pose(now, same: same) }
         }
         bucket.personHits += person ? 1 : 0
         lock.withLock { gate.look(now, person: looked || person ? person : nil) }
@@ -490,6 +508,9 @@ extension DaysScorer: SNResultsObserving {
         if confidence > 0.5 {
             saw("speech", CACurrentMediaTime())
         }
+        if Self.voices.contains(where: { (result.classification(forIdentifier: $0)?.confidence ?? 0) > 0.5 }) {
+            lock.withLock { gate.voice(CACurrentMediaTime()) }
+        }
         queue.async {
             self.bucket.speech = max(self.bucket.speech, confidence)
             self.bucket.speechWindows += 1
@@ -502,23 +523,37 @@ extension DaysScorer: SNResultsObserving {
 /// labelled stretches and of empty rooms the person mask is over 0.04 of the frame for a lying body and 0.000 in 18 of 18 junk frames;
 /// it misses people far away, whom the whole-body search finds (over 0.55, none in junk). It runs only after the cheap search found nobody.
 enum DaysPerson {
-    static func lying(_ handler: VNImageRequestHandler) -> Bool {
+    static let grid = 48
+
+    /// The outline is the mask on a 48 x 48 grid, empty when the person is too small or far for a mask.
+    /// science-ref: KB's hour on the sofa (2026-12-18 13:12, a frame every 35 s): one pose overlaps itself 0.51-0.98, a new pose under 0.5.
+    static func overlap(_ a: [Bool], _ b: [Bool]) -> Double {
+        guard a.count == b.count, !a.isEmpty else {
+            return 0
+        }
+        var both = 0, any = 0
+        for i in a.indices {
+            both += a[i] && b[i] ? 1 : 0
+            any += a[i] || b[i] ? 1 : 0
+        }
+        return any == 0 ? 0 : Double(both) / Double(any)
+    }
+
+    static func look(_ handler: VNImageRequestHandler) -> (found: Bool, outline: [Bool]) {
         let whole = VNDetectHumanRectanglesRequest()
         whole.upperBodyOnly = false
         let mask = VNGeneratePersonSegmentationRequest()
         mask.qualityLevel = .balanced
         mask.outputPixelFormat = kCVPixelFormatType_OneComponent8
         try? handler.perform([whole, mask])
-        if (whole.results ?? []).contains(where: { $0.confidence > 0.5 }) {
-            return true
-        }
+        let body = (whole.results ?? []).contains { $0.confidence > 0.5 }
         guard let buffer = mask.results?.first?.pixelBuffer else {
-            return false
+            return (body, [])
         }
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else {
-            return false
+            return (body, [])
         }
         let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer), stride = CVPixelBufferGetBytesPerRow(buffer)
         var hits = 0
@@ -527,6 +562,15 @@ enum DaysPerson {
                 hits += 1
             }
         }
-        return hits * 100 > width * height
+        guard hits * 100 > width * height else {
+            return (body, [])
+        }
+        var outline: [Bool] = []
+        for y in 0 ..< grid {
+            for x in 0 ..< grid {
+                outline.append(base[(y * height + height / 2) / grid * stride + (x * width + width / 2) / grid] > 128)
+            }
+        }
+        return (true, outline)
     }
 }

@@ -195,7 +195,10 @@ final class DaysSieve {
         }
         kept.sort { $0.1 < $1.1 }
         var total = kept.reduce(0) { $0 + $1.2 }
-        while total > 4 << 30, kept.count > 1 {
+        /// A still person is held at full rate, about 11 GB an hour, so the side files may take a quarter of the free space, 4 to 16 GB.
+        let free = (try? sideDir.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity ?? 0
+        let limit = min(16 << 30, max(4 << 30, free / 4))
+        while total > limit, kept.count > 1 {
             total -= kept[0].2
             try? FileManager.default.removeItem(at: kept.removeFirst().0)
         }

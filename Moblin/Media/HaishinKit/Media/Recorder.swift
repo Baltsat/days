@@ -382,7 +382,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             driveUploader.event(type: "calm", detail: calm ? "on" : "off")
         }
         sieve.mark(sampleBuffer.presentationTimeStamp.seconds,
-                   deep: calm && !DaysPace.isCameraOff && DaysScorer.shared.droppable)
+                   deep: !DaysPace.isCameraOff && (calm && DaysScorer.shared.droppable || DaysScorer.shared.trimmable))
         if calm || DaysPace.isCameraOff {
             if calmKeptAt.isValid,
                (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < (DaysScorer.shared.deepCalm ? 5 : DaysPace.isCameraOff ? 2 : 0.5)
@@ -791,8 +791,9 @@ extension Recorder: AVAssetWriterDelegate {
             case let .pass(data):
                 segmentData = data
             case .pause:
-                daysLog(String(format: "sieve: empty since %.0f s, take closed, segments stay on the phone", start))
-                driveUploader.event(type: "empty", detail: "pause")
+                let why = DaysScorer.shared.trimmable ? "still" : "empty"
+                daysLog(String(format: "sieve: %@ since %.0f s, take closed, segments stay on the phone", why, start))
+                driveUploader.event(type: "empty", detail: why == "still" ? "still" : "pause")
                 NotificationCenter.default.post(name: .daysEmptyPause, object: nil)
                 driveUploader.recorderStopped()
                 fileHandle = nil
