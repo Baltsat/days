@@ -289,7 +289,15 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         if hand {
             saw("hands", now)
         }
-        let person = !faceBoxes.isEmpty || !bodies.isEmpty || hand
+        var person = !faceBoxes.isEmpty || !bodies.isEmpty || hand
+        if !person, looked, lock.withLock({ gate.listening(now) }) {
+            t = CACurrentMediaTime()
+            person = DaysPerson.lying(VNImageRequestHandler(cvPixelBuffer: image, options: [:]))
+            minute.vision += CACurrentMediaTime() - t
+            if person {
+                saw("body", now)
+            }
+        }
         bucket.personHits += person ? 1 : 0
         lock.withLock { gate.look(now, person: looked || person ? person : nil) }
         if let aesthetics {
@@ -487,5 +495,38 @@ extension DaysScorer: SNResultsObserving {
             self.bucket.speechWindows += 1
             self.bucket.speechHits += confidence > 0.5 ? 1 : 0
         }
+    }
+}
+
+/// science-ref: 2026-12-18 12:48, 17 minutes of KB lying on a sofa (face covered, later only legs) scored as "nobody". On frames of KB's
+/// labelled stretches and of empty rooms the person mask is over 0.04 of the frame for a lying body and 0.000 in 18 of 18 junk frames;
+/// it misses people far away, whom the whole-body search finds (over 0.55, none in junk). It runs only after the cheap search found nobody.
+enum DaysPerson {
+    static func lying(_ handler: VNImageRequestHandler) -> Bool {
+        let whole = VNDetectHumanRectanglesRequest()
+        whole.upperBodyOnly = false
+        let mask = VNGeneratePersonSegmentationRequest()
+        mask.qualityLevel = .balanced
+        mask.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        try? handler.perform([whole, mask])
+        if (whole.results ?? []).contains(where: { $0.confidence > 0.5 }) {
+            return true
+        }
+        guard let buffer = mask.results?.first?.pixelBuffer else {
+            return false
+        }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) else {
+            return false
+        }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer), stride = CVPixelBufferGetBytesPerRow(buffer)
+        var hits = 0
+        for y in 0 ..< height {
+            for x in 0 ..< width where base[y * stride + x] > 128 {
+                hits += 1
+            }
+        }
+        return hits * 100 > width * height
     }
 }
