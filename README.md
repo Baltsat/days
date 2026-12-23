@@ -1,3 +1,16 @@
+# Days for iPhone
+
+KB's personal life recorder: records the day in full quality, cuts out empty stretches, and uploads every take to Google Drive.
+A fork of [Moblin](https://github.com/eerimoq/moblin); the original README follows below.
+
+- One branch: `main` is what is in TestFlight. Build number: `Config/Base.xcconfig`.
+- Days code: `Moblin/Various/Drive/` (upload, scoring, empty-stretch filter), `Moblin/View/Main/Days*.swift` (screens).
+- Not in git, needed to build: `Config/User.xcconfig`, `Moblin/Various/Drive/days-secrets.json`.
+- Other parts, all private: `Baltsat/days-mac` (Mac recorder), `balkonsta/days-archive` (cloud pipeline and archive),
+  `Baltsat/days-runner` (YouTube upload schedule).
+
+---
+
 [<img src="docs/app-store.svg">](https://apps.apple.com/app/id6466745933)
 
 # Moblin - IRL Streaming
