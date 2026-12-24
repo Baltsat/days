@@ -24,7 +24,7 @@ extension Model {
             }
             return
         }
-        guard UserDefaults.standard.bool(forKey: daysTakeArmedKey) else {
+        guard !isRecording, UserDefaults.standard.bool(forKey: daysTakeArmedKey) else {
             return
         }
         daysLog("resume after kill")
