@@ -729,6 +729,8 @@ extension Recorder {
 }
 
 extension Notification.Name {
+    /// A take can start with the app in the background; the mic is tried again then too.
+    static let daysTakeStarts = Notification.Name("daysTakeStarts")
     static let daysEmptyWake = Notification.Name("daysEmptyWake")
     static let daysEmptyPause = Notification.Name("daysEmptyPause")
 }

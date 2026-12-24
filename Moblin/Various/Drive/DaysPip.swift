@@ -19,6 +19,8 @@ final class DaysPip: ObservableObject {
     }
 
     @Published private(set) var live = false
+    /// iOS did not take the second camera; the bubble says so instead of staying away.
+    @Published private(set) var refused = false
     var visible = true {
         didSet { sync() }
     }
@@ -26,7 +28,17 @@ final class DaysPip: ObservableObject {
     let small = PreviewView()
     let big = PreviewView()
 
+    nonisolated static func refuse() {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                shared.refused = true
+                shared.live = false
+            }
+        }
+    }
+
     func face(attached: Bool) {
+        refused = false
         guard active != attached else {
             return
         }
@@ -164,11 +176,22 @@ struct DaysPipWindow: View {
 
     var body: some View {
         ZStack {
-            if pip.active || pip.screenSharing, pip.live {
+            if pip.active || pip.screenSharing {
                 let at = point(corner)
                 ZStack {
-                    if pip.active {
+                    if pip.active, pip.live {
                         DaysPipLayer(view: pip.small)
+                    } else if pip.active {
+                        Color.black.opacity(0.55)
+                        if pip.refused {
+                            Text("Second camera unavailable")
+                                .font(.system(size: 12, weight: .semibold))
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(.white)
+                                .padding(12)
+                        } else {
+                            ProgressView().tint(.white)
+                        }
                     } else {
                         Color.black.opacity(0.55)
                         Image(systemName: "rectangle.dashed.badge.record")
@@ -208,7 +231,7 @@ struct DaysPipWindow: View {
                             }
                         })
                     .simultaneousGesture(TapGesture().onEnded {
-                        guard pip.active else {
+                        guard pip.active, pip.live else {
                             return
                         }
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -217,7 +240,7 @@ struct DaysPipWindow: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: pip.live)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: pip.active || pip.screenSharing)
         .onAppear { pip.visible = !dim.dimmed }
         .onDisappear { pip.visible = false }
         .onChange(of: dim.dimmed) { pip.visible = !$0 }

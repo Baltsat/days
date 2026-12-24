@@ -399,6 +399,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         if multiCam, !list.allSatisfy({ hasMultiCamFormat($0.device, daysFaceSize($0, params)) }) {
             daysLog("face camera skipped: no multi-cam format at \(Int(captureSize.width))x\(Int(captureSize.height))@\(Int(fps))")
             list = list.filter { daysFaceSize($0, params) == nil }
+            DaysPip.refuse()
         }
         for device in list {
             setDeviceFormat(
@@ -417,6 +418,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
             daysLog("multi-cam hardwareCost=\(String(format: "%.2f", session.hardwareCost)) pressure=\(String(format: "%.2f", session.systemPressureCost))")
             if session.hardwareCost > 1 {
                 daysLog("face camera skipped: hardwareCost over 1")
+                DaysPip.refuse()
                 for device in devices where device.device.device.position == .front {
                     removeConnection(session, device.connection)
                     removeInput(session, device.input)
@@ -663,9 +665,10 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
     }
 
     private func hasMultiCamFormat(_ device: AVCaptureDevice, _ size: CGSize?) -> Bool {
+        let fps = size == nil ? fps : min(fps, 30)
         let size = size ?? captureSize
-        if case .found = findVideoFormat(device: device, width: Int32(size.width), height: Int32(size.height), fps: fps,
-                                         preferAutoFrameRate: false, colorSpace: colorSpace, multiCam: true)
+        if case .found = findVideoFormat(device: device, width: Int32(size.width), height: Int32(size.height),
+                                         fps: fps, preferAutoFrameRate: false, colorSpace: colorSpace, multiCam: true)
         {
             return true
         }

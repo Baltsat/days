@@ -182,6 +182,12 @@ extension Model {
                 target = .smooth
             }
         }
+        /// Two cameras at once run at 1080p30 at most: with Smooth (60 fps) or Max (4K) chosen, iOS refused the pair and only
+        /// the main camera ran, without a word on the screen (iPhone 13, 2026-12-24).
+        if daysFaceOn, target == .smooth || target == .max {
+            target = .allDay
+            reason = "face camera"
+        }
         DaysQuality.shared.reason = reason
         guard DaysQuality.shared.applied != target else {
             return
@@ -769,6 +775,13 @@ extension Model {
         }
         let applied = DaysQuality.shared.applied ?? .allDay
         guard applied.values.resolution != DaysPreset.allDay.values.resolution else {
+            if applied != .allDay {
+                DaysQuality.shared.applied = .allDay
+                DaysQuality.shared.reason = "face camera"
+                daysLog("fps \(stream.fps) -> 30 mid-take for face camera")
+                stream.fps = 30
+                setStreamFps()
+            }
             attachCamera()
             return
         }

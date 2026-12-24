@@ -41,6 +41,7 @@ extension Model {
             attachCamera()
         }
         setIsRecording(value: true)
+        NotificationCenter.default.post(name: .daysTakeStarts, object: nil)
         startDriveSessionIfNeeded()
         if !resumeRecording() {
             if stream.recording.isDefaultRecordingPath() {

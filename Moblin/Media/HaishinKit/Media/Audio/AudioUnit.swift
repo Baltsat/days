@@ -1,6 +1,7 @@
 import AVFoundation
 import Collections
 import CoreAudio
+import UIKit
 
 private class TalkbackPlayer {
     private let engine = AVAudioEngine()
@@ -186,16 +187,49 @@ final class AudioUnit: NSObject, @unchecked Sendable {
                                                selector: #selector(sessionRuntimeError),
                                                name: .AVCaptureSessionRuntimeError,
                                                object: session)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(appCameBack),
+                                               name: UIApplication.didBecomeActiveNotification,
+                                               object: nil)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(appCameBack),
+                                               name: .daysTakeStarts,
+                                               object: nil)
     }
 
     @objc
     private func sessionRuntimeError(_ notification: NSNotification) {
         let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError
-        daysLog("mic: capture session error \(String(describing: error)), starting it again")
-        processorControlQueue.asyncAfter(deadline: .now() + .milliseconds(500)) {
-            if self.wantsRunning, !self.session.isRunning {
-                self.session.startRunning()
+        processorControlQueue.async {
+            if Date().timeIntervalSince(self.lastError) > 60 {
+                self.errors = 0
             }
+            self.lastError = Date()
+            self.errors += 1
+            /// On 2026-12-24 an iPhone in the background, with no take running, tried this twice a second for 98 minutes. iOS gives an idle
+            /// app no mic there, so after 10 tries it waits for the app to come back; a take keeps trying, every 5 s at the slowest.
+            guard self.errors <= 10 || DaysPace.isRecording else {
+                daysLog("mic: capture session error, waiting for the app to come back")
+                return
+            }
+            daysLog("mic: capture session error \(self.errors) \(String(describing: error)), starting it again")
+            processorControlQueue.asyncAfter(deadline: .now() + (self.errors <= 10 ? 0.5 : 5)) {
+                self.startIfStopped()
+            }
+        }
+    }
+
+    @objc
+    private func appCameBack() {
+        processorControlQueue.async {
+            self.errors = 0
+            self.startIfStopped()
+        }
+    }
+
+    private func startIfStopped() {
+        if wantsRunning, !session.isRunning {
+            session.startRunning()
         }
     }
 
@@ -231,6 +265,8 @@ final class AudioUnit: NSObject, @unchecked Sendable {
     }
 
     private var wantsRunning = false
+    private var errors = 0
+    private var lastError = Date.distantPast
 
     func startRunning() {
         wantsRunning = true
