@@ -63,6 +63,7 @@ enum WatchMessageFromWatch: String {
     case createStreamMarker
     case instantReplay
     case saveReplay
+    case daysState
 
     static func pack(type: WatchMessageFromWatch, data: Any) -> [String: Any] {
         [
@@ -83,6 +84,20 @@ enum WatchMessageFromWatch: String {
         }
         return (type, data)
     }
+}
+
+struct WatchProtocolDaysState: Codable, Equatable {
+    var phone: String
+    var recording: Bool
+    var seconds: Double
+    var onScreen: Bool
+    var cameraOff: Bool
+    var front: Bool
+    var zoom: Float
+    var battery: Int
+    var charging: Bool
+    var uploads: Int
+    var shot: String
 }
 
 struct WatchProtocolChatSegment: Codable {

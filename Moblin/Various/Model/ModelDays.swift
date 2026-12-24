@@ -724,6 +724,26 @@ extension Model {
         DaysFace.wanted && !daysClipActive && !daysFaceCooling
     }
 
+    /// user-req: 1x films with the main camera, not with a crop of the ultra wide one; 0.5x stays on the same zoom pill. With the
+    /// face camera on the single ultra wide lens stays, because two cameras have less room for formats.
+    func daysBackCamera(id: String) -> AVCaptureDevice? {
+        if hasUltraWideBackCamera, id == widestBackCameraId, !daysFaceOn, let bestBackCameraDevice {
+            return bestBackCameraDevice
+        }
+        return AVCaptureDevice(uniqueID: id)
+    }
+
+    /// user-req: the camera opens at 1x every time (KB, 2026-12-24); a running take keeps its zoom.
+    func daysOpenAtOneX() {
+        guard !isRecording else {
+            return
+        }
+        zoom.backX = 1
+        if cameraPosition == .back {
+            setZoomX(x: 1)
+        }
+    }
+
     func daysFaceDevice(sceneDevice: AVCaptureDevice?) -> CaptureDevice? {
         guard daysFaceOn, sceneDevice?.position == .back, let front = preferredCamera(position: .front) else {
             return nil

@@ -811,7 +811,7 @@ final class DaysDim: ObservableObject {
 
     /// user-req: while Days is open the system never dims or locks the screen on its own; Days dims itself. After 10 min with no touch, iOS may lock again.
     var keepAwake: Bool {
-        Date().timeIntervalSince(lastTouch) < 600
+        Date().timeIntervalSince(lastTouch) < 600 || daysWatchLooks
     }
 
     private func coverStatusBar(_ on: Bool) {
@@ -958,6 +958,7 @@ struct DaysDimView: View {
     @ObservedObject var recording: RecordingProvider
     @ObservedObject var drive: DriveStatus
     @State private var keepAwake = true
+    @State private var watching = false
     @State private var shift = CGSize.zero
 
     var body: some View {
@@ -1001,7 +1002,7 @@ struct DaysDimView: View {
             if dimmed {
                 NotificationCenter.default.post(name: .daysCloseCovers, object: nil)
                 model.disableScreenPreview()
-                if !model.isRecording {
+                if !model.isRecording, !daysWatchLooks {
                     daysCameraParked = true
                     model.detachCamera()
                     daysLog("dim: camera parked")
@@ -1023,6 +1024,16 @@ struct DaysDimView: View {
                 daysPlayerOnTop ? "player on top" : nil,
             ].compactMap { $0 }
             dim.tick(active: why.isEmpty, why: why.joined(separator: ", "))
+            if dim.dimmed, daysCameraParked, daysWatchLooks {
+                daysCameraParked = false
+                model.attachCamera()
+                daysLog("watch: camera back for the picture")
+            } else if dim.dimmed, watching, !daysWatchLooks, !daysCameraParked, !model.isRecording {
+                daysCameraParked = true
+                model.detachCamera()
+                daysLog("dim: camera parked")
+            }
+            watching = daysWatchLooks
             if dim.keepAwake != keepAwake {
                 keepAwake = dim.keepAwake
                 model.updateScreenAutoOff()

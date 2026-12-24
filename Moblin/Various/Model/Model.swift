@@ -1581,6 +1581,7 @@ final class Model: NSObject, ObservableObject {
             return
         }
         inServiceBackground = false
+        daysOpenAtOneX()
         stopChatPhoneBackgroundAudio()
         driveUploader.resume()
         followDeviceOrientation()
@@ -3204,7 +3205,7 @@ final class Model: NSObject, ObservableObject {
     func preferredCamera(position: AVCaptureDevice.Position) -> AVCaptureDevice? {
         if let scene = findEnabledScene(id: sceneSelector.selectedSceneId) {
             if position == .back {
-                AVCaptureDevice(uniqueID: scene.videoSource.backCameraId)
+                daysBackCamera(id: scene.videoSource.backCameraId)
             } else if position == .front {
                 AVCaptureDevice(uniqueID: scene.videoSource.frontCameraId)
             } else {

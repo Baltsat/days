@@ -87,6 +87,7 @@ struct WatchChatPost: Identifiable {
 class WatchModel: NSObject, ObservableObject {
     let chat = Chat()
     let preview = Preview()
+    let days = DaysWatch()
     let control = Control()
     let padel = Padel()
     let generic = Generic()
@@ -122,7 +123,7 @@ class WatchModel: NSObject, ObservableObject {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true, block: { _ in
             MainActor.assumeIsolated {
                 self.updatePreview()
-                self.keepAlive()
+                self.askDaysState()
             }
         })
     }
@@ -315,6 +316,7 @@ class WatchModel: NSObject, ObservableObject {
         preview.image = UIImage(data: image)
         preview.showPreviewDisconnected = false
         latestPreviewTime = .now
+        days.pictureAt = .now
     }
 
     private func handleZoom(_ data: Any) throws {
@@ -370,6 +372,46 @@ class WatchModel: NSObject, ObservableObject {
         }
         preview.sceneId = sceneId
         preview.sceneIdPicker = sceneId
+    }
+
+    private func askDaysState() {
+        days.now = .now
+        guard WCSession.default.activationState == .activated else {
+            return
+        }
+        let message = WatchMessageFromWatch.pack(type: .daysState, data: true)
+        WCSession.default.sendMessage(message, replyHandler: { @Sendable reply in
+            guard let data = reply["data"] as? Data,
+                  let state = try? JSONDecoder().decode(WatchProtocolDaysState.self, from: data)
+            else {
+                return
+            }
+            DispatchQueue.main.async {
+                self.handleDaysState(state)
+            }
+        }, errorHandler: { @Sendable _ in })
+    }
+
+    private func handleDaysState(_ state: WatchProtocolDaysState) {
+        if let before = days.state, before.recording != state.recording {
+            WKInterfaceDevice.current().play(state.recording ? .start : .stop)
+        }
+        if days.wanted == state.recording {
+            days.wanted = nil
+        }
+        days.state = state
+        days.answeredAt = .now
+        days.startedAt = state.recording ? Date.now.addingTimeInterval(-state.seconds) : nil
+        control.isRecording = state.recording
+        if preview.daysCameraOff != (state.recording && state.cameraOff) {
+            handleDaysCameraOff(state.recording && state.cameraOff)
+        }
+    }
+
+    func daysRecord(_ on: Bool) {
+        days.wanted = on
+        days.wantedAt = .now
+        setIsRecording(value: on)
     }
 
     func startWorkout(type: WatchProtocolWorkoutType) {

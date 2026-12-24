@@ -1,6 +1,19 @@
 import SwiftUI
 import WatchConnectivity
 
+@MainActor var daysWatchAskedAt: ContinuousClock.Instant?
+
+@MainActor var daysWatchLooks: Bool {
+    daysWatchAskedAt.map { $0.duration(to: .now) < .seconds(5) } ?? false
+}
+
+private let daysPhoneLabel: String = {
+    var info = utsname()
+    uname(&info)
+    let id = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    return ["iPhone14,5": "iPhone 13", "iPhone11,6": "iPhone XS Max", "iPhone11,4": "iPhone XS Max"][id] ?? "iPhone"
+}()
+
 extension Model {
     nonisolated func isWatchReachable() -> Bool {
         WCSession.default.activationState == .activated && WCSession.default.isReachable
@@ -374,6 +387,30 @@ extension Model {
         sendSceneToWatch(id: remoteControl.scene)
     }
 
+    /// user-req: the watch says at a glance what the iPhone films and whether it records (KB, 2026-12-24). The watch asks every
+    /// second and shows only what this answer says, so a lost message can never leave a wrong "recording" on the wrist.
+    func daysWatchState() -> WatchProtocolDaysState {
+        let first = !daysWatchLooks
+        daysWatchAskedAt = .now
+        if first {
+            daysLog("watch looks")
+            setLowFpsImage()
+        }
+        return WatchProtocolDaysState(
+            phone: daysPhoneLabel,
+            recording: isRecording,
+            seconds: currentRecording.map { Date().timeIntervalSince($0.startTime) } ?? 0,
+            onScreen: UIApplication.shared.applicationState != .background,
+            cameraOff: DaysPace.isCameraOff,
+            front: cameraPosition == .front,
+            zoom: zoom.x,
+            battery: Int((battery.level * 100).rounded()),
+            charging: isBatteryCharging(),
+            uploads: daysNetStatus.queueCount,
+            shot: DaysScorer.shared.shot
+        )
+    }
+
     func isWatchRemoteControl() -> Bool {
         database.watch.viaRemoteControl
     }
@@ -647,6 +684,11 @@ extension Model: WCSessionDelegate {
         switch type {
         case .getImage:
             handleGetImage(data, replyHandler)
+        case .daysState:
+            nonisolated(unsafe) let reply = replyHandler
+            DispatchQueue.main.async {
+                reply(["data": (try? JSONEncoder().encode(self.daysWatchState())) ?? Data()])
+            }
         default:
             replyHandler([:])
         }
@@ -686,7 +728,7 @@ extension Model: WCSessionDelegate {
             handleInstantReplay(data)
         case .saveReplay:
             handleSaveReplay()
-        case .getImage:
+        case .getImage, .daysState:
             break
         }
     }

@@ -757,13 +757,16 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         do {
             try device.lockForConfiguration()
             if device.activeFormat != format {
+                /// A new format resets the zoom to the widest view, so 1x would turn into 0.5x.
+                let zoom = device.videoZoomFactor
                 device.activeFormat = format
+                device.videoZoomFactor = min(max(zoom, device.minAvailableVideoZoomFactor), format.videoMaxZoomFactor)
             }
             device.activeColorSpace = colorSpace
             if format.isVideoHDRSupported {
                 device.automaticallyAdjustsVideoHDREnabled = true
             }
-            daysLog("camera \(format.formatDescription.dimensions.width)x\(format.formatDescription.dimensions.height) hdr \(format.isVideoHDRSupported ? "on" : "not supported")")
+            daysLog("camera \(format.formatDescription.dimensions.width)x\(format.formatDescription.dimensions.height) hdr \(format.isVideoHDRSupported ? "on" : "not supported") \(device.localizedName) zoom=\(String(format: "%.1f", device.videoZoomFactor))")
             device.setLowLightBoost(value: nativeLowLightBoost)
             device.daysConfigureContinuousFocus()
             if useAutoFrameRate {
