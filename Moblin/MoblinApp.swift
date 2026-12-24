@@ -58,6 +58,9 @@ class SceneDelegate: NSObject, UIWindowSceneDelegate {
         guard let windowScene = (scene as? UIWindowScene) else {
             return
         }
+        if let item = connectionOptions.shortcutItem {
+            DaysShoot.shared.open(item.type, model: model, entry: "icon", cold: true)
+        }
         if session.role == .windowExternalDisplayNonInteractive {
             model.externalMonitorConnected(windowScene: windowScene)
         }
@@ -78,6 +81,15 @@ class SceneDelegate: NSObject, UIWindowSceneDelegate {
         model.replaysStorage.store()
         exit(EXIT_SUCCESS)
         #endif
+    }
+
+    func windowScene(_: UIWindowScene, performActionFor item: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void)
+    {
+        if let model = MoblinApp.globalModel {
+            DaysShoot.shared.open(item.type, model: model, entry: "icon")
+        }
+        completionHandler(true)
     }
 
     func scene(_: UIScene, openURLContexts urlContexts: Set<UIOpenURLContext>) {
@@ -123,6 +135,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         DaysBackgroundSync.register()
+        DaysShoot.installActions()
         return true
     }
 

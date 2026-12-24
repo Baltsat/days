@@ -58,6 +58,7 @@ extension Model {
         UserDefaults.standard.set(true, forKey: daysTakeArmedKey)
         macrosEventOccurred(MacroEvent(event: .startRecording))
         DaysPlace.shared.takeStarted()
+        DaysShoot.shared.takeStarted()
         DaysTake.shared.begin()
         updateLiveActivity()
         /// user-req: the torch never stays lit after a take; it comes back with the next take if it was lit when the last one
@@ -98,6 +99,7 @@ extension Model {
         suspendRecording()
         daysPickStereoMic()
         daysTakeEnded()
+        DaysShoot.shared.takeStopped(self)
     }
 
     func resumeRecording() -> Bool {

@@ -40,7 +40,7 @@ final class DaysSieve {
     private var resumedAt = -1000.0
 
     static var enabled: Bool {
-        !UserDefaults.standard.bool(forKey: "daysKeepEmpty")
+        !UserDefaults.standard.bool(forKey: "daysKeepEmpty") && !DaysShoot.deliberate
     }
 
     func mark(_ pts: Double, deep: Bool) {

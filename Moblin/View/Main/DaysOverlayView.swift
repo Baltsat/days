@@ -268,6 +268,16 @@ private final class DaysScreenPicker: RPSystemBroadcastPickerView {
 }
 
 private struct DaysScreenPickerView: UIViewRepresentable {
+    @ObservedObject var shoot = DaysShoot.shared
+
+    final class Seen {
+        var pick = DaysShoot.shared.pickScreen
+    }
+
+    func makeCoordinator() -> Seen {
+        Seen()
+    }
+
     func makeUIView(context _: Context) -> DaysScreenPicker {
         let picker = DaysScreenPicker(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
         picker.preferredExtension = "\(Bundle.main.bundleIdentifier ?? "").Moblin-Capture"
@@ -275,7 +285,18 @@ private struct DaysScreenPickerView: UIViewRepresentable {
         return picker
     }
 
-    func updateUIView(_: DaysScreenPicker, context _: Context) {}
+    /// iOS lets only a tap on this button open its screen recording sheet; the reaction shortcut presses it for him.
+    func updateUIView(_ picker: DaysScreenPicker, context: Context) {
+        guard context.coordinator.pick != shoot.pickScreen else {
+            return
+        }
+        context.coordinator.pick = shoot.pickScreen
+        DispatchQueue.main.async {
+            for case let button as UIButton in picker.subviews {
+                button.sendActions(for: .touchUpInside)
+            }
+        }
+    }
 }
 
 private struct DaysScreenButton: View {

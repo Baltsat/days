@@ -573,6 +573,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
     private func sessionWasInterrupted(_ notification: Notification) {
         logger.debug("video-unit: Session interruption started")
         daysLog("camera: capture session interrupted reason=\(notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int ?? -1)")
+        driveUploader.event(type: "camera", detail: "off")
         delegate?.videoCaptureSessionWasInterrupted()
     }
 
@@ -580,6 +581,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
     private func sessionInterruptionEnded(_: Notification) {
         logger.debug("video-unit: Session interruption ended")
         daysLog("camera: capture session interruption ended")
+        driveUploader.event(type: "camera", detail: "on")
     }
 
     private func findVideoFormat(

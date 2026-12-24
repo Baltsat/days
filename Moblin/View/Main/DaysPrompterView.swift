@@ -71,6 +71,12 @@ final class DaysPrompter: ObservableObject {
     }
 
     @Published var tune = false
+    @Published var editing = false
+    var scriptName: String? {
+        get { defaults.string(forKey: "daysPrompterScriptName") }
+        set { defaults.set(newValue, forKey: "daysPrompterScriptName") }
+    }
+
     @Published private(set) var generation = 0
     @Published private(set) var playing = false
     @Published private(set) var countdown: Int?
@@ -118,9 +124,20 @@ final class DaysPrompter: ObservableObject {
         }
         anchorDate = Date()
         playing = true
+        note(anchorOffset == 0 ? "top" : "play")
+    }
+
+    /// Each start from the top is a new try at the script; the editor picks the last clean one.
+    private func note(_ what: String) {
+        if DaysPace.isRecording {
+            driveUploader.event(type: "prompter", detail: what)
+        }
     }
 
     func pause() {
+        if playing {
+            note("pause")
+        }
         countdownTask?.cancel()
         countdown = nil
         reanchor()
@@ -353,7 +370,6 @@ struct DaysPrompterOverlay: View {
     @State private var moving: CGSize = .zero
     @State private var resizing: CGSize = .zero
     @State private var dragging = false
-    @State private var showEditor = false
 
     private var portrait: Bool {
         screen.height >= screen.width
@@ -512,7 +528,7 @@ struct DaysPrompterOverlay: View {
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture {
             if prompter.paragraphs.isEmpty || (!recording && !prompter.running) {
-                showEditor = true
+                prompter.editing = true
             } else {
                 prompter.toggle()
             }
@@ -566,7 +582,7 @@ struct DaysPrompterOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, top)
                 .coordinateSpace(name: "daysPrompterStage")
-                .fullScreenCover(isPresented: $showEditor) {
+                .fullScreenCover(isPresented: $prompter.editing) {
                     DaysPrompterEditor()
                 }
         }
@@ -578,6 +594,8 @@ struct DaysPrompterEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = DaysPrompter.shared.script
     @State private var more = false
+    @State private var picked: String?
+    @ObservedObject private var shoot = DaysShoot.shared
     @FocusState private var focused: Bool
 
     private func capsule(_ title: String, _ action: @escaping () -> Void) -> some View {
@@ -638,6 +656,7 @@ struct DaysPrompterEditor: View {
                 capsule("Done") {
                     if draft != prompter.script {
                         prompter.script = draft
+                        prompter.scriptName = picked
                         prompter.reset()
                     }
                     dismiss()
@@ -645,6 +664,19 @@ struct DaysPrompterEditor: View {
             }
             if more {
                 extras
+            }
+            if !shoot.scripts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(shoot.scripts) { script in
+                            capsule(script.name.dropFirst(7).replacingOccurrences(of: ".txt", with: "")) {
+                                draft = script.text
+                                picked = script.name
+                                focused = false
+                            }
+                        }
+                    }
+                }
             }
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $draft)
@@ -667,7 +699,11 @@ struct DaysPrompterEditor: View {
         .background(daysPrompterEditorBg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .onAppear {
-            focused = true
+            picked = prompter.scriptName
+            focused = shoot.scripts.isEmpty
+        }
+        .task {
+            await shoot.refresh()
         }
     }
 }

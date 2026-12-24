@@ -140,12 +140,7 @@ extension Model {
             scene.videoSource.cameraPosition = .front
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        daysAutoPreset()
-        sceneUpdated(attachCamera: true, updateRemoteScene: false)
-        if !isRecording {
-            daysPickStereoMic()
-        }
-        storeSettings()
+        daysCameraSideChanged()
     }
 
     /// user-req: Auto starts every take at 4K when cool and storage allows; heat steps it down mid-take

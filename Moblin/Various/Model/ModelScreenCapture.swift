@@ -95,6 +95,7 @@ extension Model: SampleBufferReceiverDelegate {
         DispatchQueue.main.async {
             self.handleScreenCaptureStarted(latency: screenRecordingLatency)
             DaysPip.shared.screenShareStarted()
+            DaysShoot.shared.screen(true)
         }
     }
 
@@ -102,6 +103,7 @@ extension Model: SampleBufferReceiverDelegate {
         DispatchQueue.main.async {
             self.handleScreenCaptureStopped()
             DaysPip.shared.screenShareStopped()
+            DaysShoot.shared.screen(false)
         }
     }
 

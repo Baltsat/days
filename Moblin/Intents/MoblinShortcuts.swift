@@ -15,6 +15,16 @@ final class MoblinShortcuts: AppShortcutsProvider {
         ],
         shortTitle: "Stop recording",
         systemImageName: "stop.circle"),
+        AppShortcut(intent: DaysScriptIntent(), phrases: [
+            "\(.applicationName), read a script",
+        ],
+        shortTitle: "Read a script",
+        systemImageName: "text.alignleft"),
+        AppShortcut(intent: DaysReactionIntent(), phrases: [
+            "\(.applicationName), react to my screen",
+        ],
+        shortTitle: "React to my screen",
+        systemImageName: "rectangle.on.rectangle"),
         AppShortcut(intent: MuteIntent(), phrases: [
             "\(.applicationName), mute",
         ],
