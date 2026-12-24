@@ -271,11 +271,15 @@ private struct DaysScreenPickerView: UIViewRepresentable {
     @ObservedObject var shoot = DaysShoot.shared
 
     final class Seen {
-        var pick = DaysShoot.shared.pickScreen
+        var pick: Int
+
+        init(pick: Int) {
+            self.pick = pick
+        }
     }
 
     func makeCoordinator() -> Seen {
-        Seen()
+        Seen(pick: shoot.pickScreen)
     }
 
     func makeUIView(context _: Context) -> DaysScreenPicker {
