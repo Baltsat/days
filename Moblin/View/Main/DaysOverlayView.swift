@@ -295,6 +295,7 @@ private struct DaysScreenPickerView: UIViewRepresentable {
             return
         }
         context.coordinator.pick = shoot.pickScreen
+        daysLog("shoot screen sheet, buttons=\(picker.subviews.filter { $0 is UIButton }.count)")
         DispatchQueue.main.async {
             for case let button as UIButton in picker.subviews {
                 button.sendActions(for: .touchUpInside)

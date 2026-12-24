@@ -68,6 +68,7 @@ final class DaysShoot: ObservableObject {
                 DaysPrompter.shared.shown = true
                 DaysPrompter.shared.editing = true
             case .reaction:
+                DaysPrompter.shared.close()
                 self.useFront(model)
                 if model.isRecording {
                     self.pickScreen += 1
