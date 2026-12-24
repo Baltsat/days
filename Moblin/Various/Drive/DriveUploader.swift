@@ -265,6 +265,8 @@ private actor DriveEngine {
     private let api = DriveApi()
     private let root = createAndGetDirectoryWithoutBackup(name: "DriveOutbox")
     private var armed: DriveSessionInfo?
+    private var early: [DriveSidecarEvent] = []
+    private var takeMode: DriveSidecarEvent?
     private var backdate = 0.0
     private var current: DriveSession?
     private var sessions: [String: DriveSession] = [:]
@@ -317,6 +319,8 @@ private actor DriveEngine {
             armed = info
         case .disarm:
             armed = nil
+            early = []
+            takeMode = nil
         case let .segment(data, initial):
             ingest(data, initial: initial)
         case let .backdate(seconds):
@@ -390,6 +394,8 @@ private actor DriveEngine {
         )
         FileManager.default.createFile(atPath: session.tailUrl(0).path, contents: nil)
         session.handle = try? FileHandle(forWritingTo: session.tailUrl(0))
+        session.manifest.events += (takeMode.map { [$0] } ?? []) + early
+        early = []
         session.save()
         sessions[name] = session
         current = session
@@ -451,11 +457,20 @@ private actor DriveEngine {
         }
     }
 
+    /// A take's file opens with its first piece of video, seconds after the button, and opens again when the recorder restarts.
+    /// Labels sent before that wait here, and the mode goes into every file of the take.
     private func addEvent(type: String, detail: String) {
+        let event = DriveSidecarEvent(tMs: nowMs(), type: type, detail: detail)
+        if type == "mode", armed != nil {
+            takeMode = event
+        }
         guard let session = current else {
+            if armed != nil, type != "mode", early.count < 50, ["prompter", "screen", "camera"].contains(type) {
+                early.append(event)
+            }
             return
         }
-        session.manifest.events.append(DriveSidecarEvent(tMs: nowMs(), type: type, detail: detail))
+        session.manifest.events.append(event)
         session.save()
     }
 

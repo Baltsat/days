@@ -108,7 +108,7 @@ final class DaysShoot: ObservableObject {
             values["text"] = prompter.script
         }
         entry = "app"
-        later("mode", values)
+        note("mode", values)
     }
 
     func takeStopped(_ model: Model) {
@@ -130,20 +130,19 @@ final class DaysShoot: ObservableObject {
         driveUploader.event(type: "screen", detail: on ? "on" : "off")
         if on, mode == nil {
             mode = .reaction
-            later("mode", ["mode": Mode.reaction.rawValue, "entry": "app"])
-        } else if !on, !startedByMode {
+            note("mode", ["mode": Mode.reaction.rawValue, "entry": "app"])
+        } else if !on, !startedByMode, mode != nil {
             mode = nil
+            note("mode", ["mode": "life", "entry": "app"])
         }
     }
 
-    /// The upload session opens a moment after the take starts, and an event sent before that is lost.
-    private func later(_ type: String, _ values: [String: String]) {
+    private func note(_ type: String, _ values: [String: String]) {
         guard let data = try? JSONSerialization.data(withJSONObject: values, options: .sortedKeys) else {
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            driveUploader.event(type: type, detail: String(decoding: data, as: UTF8.self))
-        }
+        daysLog("shoot \(type) \(values["mode"] ?? "")")
+        driveUploader.event(type: type, detail: String(decoding: data, as: UTF8.self))
     }
 
     func refresh() async {
