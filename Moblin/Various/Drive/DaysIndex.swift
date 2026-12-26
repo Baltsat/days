@@ -62,6 +62,7 @@ struct DaysAngle: Equatable {
     var uploaded: Int64
     var thumbs: [String] = []
     var sprite: DaysSprite?
+    var tag = ""
 
     var label: String {
         switch angle {
@@ -855,6 +856,7 @@ final class DaysIndex: ObservableObject {
                 }
                 var scene = scene
                 for index in scene.angles.indices {
+                    scene.angles[index].tag = archiveTag(scene.session, scene.angles[index].angle)
                     if let id = daysVodId(youTubeMap, session: scene.session, angle: scene.angles[index].angle) {
                         scene.angles[index].youtube = id
                         scene.angles[index].youtubeOffset = youTubeOffsets[daysVodKey(session: scene.session, angle: scene.angles[index].angle)] ?? 0

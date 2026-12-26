@@ -103,7 +103,7 @@ struct DaysSceneView: View {
                         }
                     }
                 }
-                if daysWatchUrl(youtube: angle.youtube, drive: angle.driveId) != nil || angle.angle == "phone" {
+                if angle.bytes > 0 {
                     Button {
                         DaysPlayer.play(angle: angle, startMs: startMs)
                     } label: {
