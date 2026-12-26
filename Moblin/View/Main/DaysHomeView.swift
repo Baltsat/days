@@ -27,19 +27,30 @@ func daysDuration(_ ms: Int64) -> String {
     return String(format: "%dh %02dm", minutes / 60, minutes % 60)
 }
 
-func daysClock(_ ms: Int64, tz: TimeZone) -> String {
+nonisolated(unsafe) private let daysFormatters = NSCache<NSString, DateFormatter>()
+
+/// Making a DateFormatter is slow: on 2026-12-26 a hot phone spent over 10 s on it in the background and iOS killed the app.
+func daysFormatter(_ format: String, tz: TimeZone, locale: String? = nil) -> DateFormatter {
+    let key = "\(format)|\(tz.identifier)|\(locale ?? "")" as NSString
+    if let formatter = daysFormatters.object(forKey: key) {
+        return formatter
+    }
     let formatter = DateFormatter()
     formatter.timeZone = tz
-    formatter.dateFormat = "HH:mm"
-    return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+    if let locale {
+        formatter.locale = Locale(identifier: locale)
+    }
+    formatter.dateFormat = format
+    daysFormatters.setObject(formatter, forKey: key)
+    return formatter
+}
+
+func daysClock(_ ms: Int64, tz: TimeZone) -> String {
+    daysFormatter("HH:mm", tz: tz).string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
 }
 
 func daysWeekday(_ date: Date, tz: TimeZone, short: Bool = false) -> String {
-    let formatter = DateFormatter()
-    formatter.timeZone = tz
-    formatter.locale = Locale(identifier: "en_US")
-    formatter.dateFormat = short ? "EEEEE" : "EEEE"
-    return formatter.string(from: date)
+    daysFormatter(short ? "EEEEE" : "EEEE", tz: tz, locale: "en_US").string(from: date)
 }
 
 func daysNow() -> Int64 {

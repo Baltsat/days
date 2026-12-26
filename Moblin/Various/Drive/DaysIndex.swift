@@ -763,8 +763,17 @@ final class DaysIndex: ObservableObject {
         }
         let files = localRecordings()
         for scene in phone.scenes where scene.endMs != nil && scene.session != phone.live?.session && !requeued.contains(scene.session) {
-            guard let angle = scene.angles.first(where: { $0.angle == "phone" }), angle.driveId == nil, angle.bytes > 0 else {
+            guard let angle = scene.angles.first(where: { $0.angle == "phone" }), angle.bytes > 0 else {
                 continue
+            }
+            if angle.driveId != nil {
+                guard let near = files.min(by: { abs($0.ms - scene.startMs) < abs($1.ms - scene.startMs) }),
+                      abs(near.ms - scene.startMs) < 90000, Int64(near.url.fileSize) > angle.bytes + daysShortBytes,
+                      !phone.scenes.contains(where: { $0.session != scene.session && abs($0.startMs - near.ms) <= abs(scene.startMs - near.ms) })
+                else {
+                    continue
+                }
+                daysLog("index short upload \(scene.session): \(angle.bytes) of \(near.url.fileSize)")
             }
             guard let url = localFile(for: scene, in: files) else {
                 probeDrive(scene.session, bytes: angle.bytes)
@@ -931,11 +940,7 @@ final class DaysIndex: ObservableObject {
             for index in scenes.indices {
                 scenes[index].number = index + 1
             }
-            let formatter = DateFormatter()
-            formatter.calendar = cal
-            formatter.timeZone = tz
-            formatter.dateFormat = "yyyy-MM-dd"
-            return DaysEpisode(id: formatter.string(from: day),
+            return DaysEpisode(id: daysFormatter("yyyy-MM-dd", tz: tz, locale: "en_US_POSIX").string(from: day),
                                day: day,
                                season: season,
                                number: offset + 1,

@@ -3,6 +3,9 @@ import Network
 import UIKit
 
 private let drivePartSize = 8 * 1024 * 1024
+/// On 2026-12-19 a take of 74 minutes went up as its first 15 MB and counted as uploaded, the 26 GB file stayed on the phone.
+/// A local file larger than its upload by more than this goes up again whole, and is never deleted before that.
+let daysShortBytes: Int64 = 64 * 1024 * 1024
 private let driveChunkParts = 4
 private let driveGroupBytes: Int64 = 1 << 30
 private let driveMinFreeBytes: Int64 = 300 << 20
@@ -265,6 +268,7 @@ private actor DriveEngine {
     private let api = DriveApi()
     private let root = createAndGetDirectoryWithoutBackup(name: "DriveOutbox")
     private var armed: DriveSessionInfo?
+    private var orphaned = false
     private var early: [DriveSidecarEvent] = []
     private var takeMode: DriveSidecarEvent?
     private var backdate = 0.0
@@ -362,8 +366,13 @@ private actor DriveEngine {
             startSession(info: armed)
         }
         guard let session = current else {
+            if armed != nil, !initial, !orphaned {
+                orphaned = true
+                daysLog("segments without an open take: the rest goes up from the local file")
+            }
             return
         }
+        orphaned = false
         session.buffer.append(data)
         try? session.handle?.write(contentsOf: data)
         var cut = false
@@ -788,9 +797,11 @@ private actor DriveEngine {
             let folder = try await ensureFolder(name: session.manifest.name)
             session.manifest.folderId = folder
             daysQueueUpdate(session.manifest.name, startMs: session.manifest.startMs) { $0.driveFolderId = folder }
-            if session.manifest.fromFile, let existing = try await api.findFile(name: "\(session.manifest.name).mp4", folderId: folder) {
-                daysLog("already on Drive \(session.manifest.name) \(existing)")
-                session.manifest.videoFileId = existing
+            if session.manifest.fromFile, let existing = try await api.findAnywhere(name: "\(session.manifest.name).mp4"),
+               existing.size + daysShortBytes >= session.manifest.bytesTotal
+            {
+                daysLog("already on Drive \(session.manifest.name) \(existing.id) \(existing.size)")
+                session.manifest.videoFileId = existing.id
                 session.manifest.acked = session.manifest.bytesTotal
                 session.save()
                 try await finish(session)
@@ -1148,6 +1159,8 @@ private actor DriveEngine {
                await githubArchive.enqueue(tag: session.manifest.name, localPath: localPath, sidecar: sidecar)
             {
                 logger.info("drive: Handed \(session.manifest.name) to the GitHub archive")
+            } else if let local = localFile(session.manifest), local.size > session.manifest.bytesTotal + daysShortBytes {
+                daysLog("kept \(session.manifest.name): local \(local.size), uploaded only \(session.manifest.bytesTotal)")
             } else {
                 try? FileManager.default.removeItem(atPath: localPath)
                 DaysPhotos.shared.retryPending()
