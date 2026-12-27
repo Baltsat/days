@@ -761,7 +761,7 @@ private actor DriveEngine {
                 failures[name, default: 0] += 1
                 let full = "\(error)".contains("storageQuotaExceeded")
                 if full, session.manifest.uploadUrl != nil, !renewed.contains(name), let free = await api.freeBytes(),
-                   free > session.manifest.bytesTotal - session.manifest.acked + 1_000_000_000
+                   free > session.manifest.bytesTotal + 1_000_000_000
                 {
                     daysLog("quota error with \(free / 1_000_000_000) GB free, new session \(name)")
                     renewed.insert(name)
