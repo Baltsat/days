@@ -1163,7 +1163,6 @@ private actor DriveEngine {
                 daysLog("kept \(session.manifest.name): local \(local.size), uploaded only \(session.manifest.bytesTotal)")
             } else {
                 try? FileManager.default.removeItem(atPath: localPath)
-                DaysPhotos.shared.retryPending()
             }
         }
         sessions[session.manifest.name] = nil

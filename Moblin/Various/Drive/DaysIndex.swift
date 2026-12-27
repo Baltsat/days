@@ -504,7 +504,6 @@ final class DaysIndex: ObservableObject {
                 model.setTorch(on: true)
             }
             model.updateRecordingLength(now: Date())
-            DaysPhotos.shared.process(url: model.currentRecording?.url())
             if !model.resumeRecording() {
                 daysLog("sieve: could not create a new take, segments stay in the side file")
             }

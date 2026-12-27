@@ -12,6 +12,7 @@ extension Model {
         )
         let controller = AVPictureInPictureController(contentSource: contentSource)
         controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.delegate = self
         pipController = controller
         updatePictureInPicture()
     }
@@ -31,6 +32,23 @@ extension Model {
 
     func pictureInPictureEnabled() -> Bool {
         pipController?.contentSource != nil
+    }
+}
+
+extension Model: AVPictureInPictureControllerDelegate {
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(_: AVPictureInPictureController) {
+        daysLog("camera window: on")
+    }
+
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_: AVPictureInPictureController) {
+        daysLog("camera window: off")
+    }
+
+    nonisolated func pictureInPictureController(
+        _: AVPictureInPictureController,
+        failedToStartPictureInPictureWithError error: any Error
+    ) {
+        daysLog("camera window: failed \(error.localizedDescription)")
     }
 }
 

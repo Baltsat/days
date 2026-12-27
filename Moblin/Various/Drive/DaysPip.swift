@@ -20,7 +20,30 @@ final class DaysPip: ObservableObject {
 
     @Published private(set) var live = false
     /// iOS did not take the second camera; the bubble says so instead of staying away.
-    @Published private(set) var refused = false
+    @Published private(set) var refused = false {
+        didSet { sync() }
+    }
+
+    /// user-req: a fling hides the bubble while the screen is recorded; both cameras go on filming.
+    @Published var hidden = false
+    /// Over other apps iOS shows one small window. With two cameras it holds his face, not the back camera (KB, 2026-12-27).
+    var window: PreviewView? {
+        didSet { sync() }
+    }
+
+    var both: Bool {
+        active && !refused
+    }
+
+    /// The main camera is the front one: its picture is a mirror in the bubble, as in the big view.
+    var mainMirrored = false {
+        didSet {
+            if mainMirrored != oldValue {
+                sync()
+            }
+        }
+    }
+
     var visible = true {
         didSet { sync() }
     }
@@ -32,24 +55,25 @@ final class DaysPip: ObservableObject {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 shared.refused = true
-                shared.live = false
+                shared.live = shared.screenSharing
             }
         }
     }
 
     func face(attached: Bool) {
-        refused = false
+        if refused {
+            refused = false
+        }
         guard active != attached else {
             return
         }
         active = attached
-        if !attached, !screenSharing {
-            live = false
-        }
+        hidden = false
+        live = !attached && screenSharing
     }
 
     func faceDelivered() {
-        live = active
+        live = both
     }
 
     func screenShareStarted() {
@@ -57,7 +81,10 @@ final class DaysPip: ObservableObject {
             return
         }
         screenSharing = true
-        live = true
+        hidden = false
+        if !both {
+            live = true
+        }
     }
 
     func screenShareStopped() {
@@ -65,19 +92,24 @@ final class DaysPip: ObservableObject {
             return
         }
         screenSharing = false
-        if !active {
+        hidden = false
+        if !both {
             live = false
         }
     }
 
     private func sync() {
-        let on = active && visible
+        let on = both && visible
         small.layer.flushAndRemoveImage()
         big.layer.flushAndRemoveImage()
+        /// user-req: while the screen is recorded the bubble shows the camera that films, not an icon (KB, 2026-12-27).
+        let sharedScene = screenSharing && !both
         let mirror = CGAffineTransform(scaleX: -1, y: 1)
-        small.layer.setAffineTransform(swapped ? .identity : mirror)
+        small.layer.setAffineTransform((sharedScene ? mainMirrored : !swapped) ? mirror : .identity)
         big.layer.setAffineTransform(swapped ? mirror : .identity)
-        daysPipFeed.set(face: on ? (swapped ? big : small) : nil, scene: on && swapped ? small : nil)
+        daysPipFeed.set(face: on ? (swapped ? big : small) : nil,
+                        scene: visible && (sharedScene || both && swapped) ? small : nil,
+                        window: both ? window : nil)
     }
 }
 
@@ -85,10 +117,16 @@ final class DaysPipFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var face: PreviewView?
     private var scene: PreviewView?
+    private var window: PreviewView?
     private var seen = false
 
-    func set(face: PreviewView?, scene: PreviewView?) {
+    var faceInWindow: Bool {
+        lock.withLock { window != nil }
+    }
+
+    func set(face: PreviewView?, scene: PreviewView?, window: PreviewView?) {
         lock.withLock {
+            self.window = window
             self.face = face
             self.scene = scene
             seen = false
@@ -99,10 +137,15 @@ final class DaysPipFeed: @unchecked Sendable {
     func share(_: CMSampleBuffer) {}
 
     func face(_ buffer: CMSampleBuffer) {
-        let (view, first) = lock.withLock {
+        let (view, window, first) = lock.withLock {
             let first = face != nil && !seen
             seen = seen || face != nil
-            return (face, first)
+            return (face, window, first)
+        }
+        if let window {
+            buffer.setAttachmentDisplayImmediately()
+            window.enqueue(buffer, isFirstAfterAttach: false)
+            return
         }
         guard let view else {
             return
@@ -145,7 +188,7 @@ struct DaysPipBigView: View {
     @ObservedObject var pip = DaysPip.shared
 
     var body: some View {
-        if pip.active, pip.live, pip.swapped {
+        if pip.both, pip.live, pip.swapped {
             DaysPipLayer(view: pip.big)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -176,12 +219,12 @@ struct DaysPipWindow: View {
 
     var body: some View {
         ZStack {
-            if pip.active || pip.screenSharing {
+            if pip.active || pip.screenSharing, !pip.hidden {
                 let at = point(corner)
                 ZStack {
-                    if pip.active, pip.live {
+                    if pip.live {
                         DaysPipLayer(view: pip.small)
-                    } else if pip.active {
+                    } else {
                         Color.black.opacity(0.55)
                         if pip.refused {
                             Text("Second camera unavailable")
@@ -192,16 +235,11 @@ struct DaysPipWindow: View {
                         } else {
                             ProgressView().tint(.white)
                         }
-                    } else {
-                        Color.black.opacity(0.55)
-                        Image(systemName: "rectangle.dashed.badge.record")
-                            .font(.system(size: 34, weight: .semibold))
-                            .foregroundStyle(.white)
                     }
                 }
                     .frame(width: size.width, height: size.height)
                     .clipShape(Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 2))
+                    .overlay(Circle().stroke(pip.screenSharing ? .red : .white.opacity(0.6), lineWidth: pip.screenSharing ? 4 : 2))
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                     .contentShape(Circle())
                     .position(x: at.x + drag.width, y: at.y + drag.height)
@@ -216,7 +254,7 @@ struct DaysPipWindow: View {
                                 drag = .zero
                                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                 if pip.screenSharing {
-                                    pip.screenShareStopped()
+                                    pip.hidden = true
                                 } else {
                                     model.daysSetFace(false)
                                 }
@@ -231,7 +269,7 @@ struct DaysPipWindow: View {
                             }
                         })
                     .simultaneousGesture(TapGesture().onEnded {
-                        guard pip.active, pip.live else {
+                        guard pip.both, pip.live else {
                             return
                         }
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -240,9 +278,8 @@ struct DaysPipWindow: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: pip.active || pip.screenSharing)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: (pip.active || pip.screenSharing) && !pip.hidden)
         .onAppear { pip.visible = !dim.dimmed }
-        .onDisappear { pip.visible = false }
         .onChange(of: dim.dimmed) { pip.visible = !$0 }
     }
 }

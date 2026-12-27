@@ -27,7 +27,12 @@ final class DaysShoot: ObservableObject {
     private var entry = "app"
     private var next: Mode?
     private var startedByMode = false
-    private var restoreBack = false
+    /// Kept on disk: a take that goes on after iOS kills the app still gives the back camera back at its end.
+    private var restoreBack: Bool {
+        get { UserDefaults.standard.bool(forKey: "daysShootRestoreBack") }
+        set { UserDefaults.standard.set(newValue, forKey: "daysShootRestoreBack") }
+    }
+
     private var checkedAt = Date.distantPast
     private let file = URL.documentsDirectory.appending(path: "days-scripts.json")
 
@@ -69,7 +74,10 @@ final class DaysShoot: ObservableObject {
                 DaysPrompter.shared.editing = true
             case .reaction:
                 DaysPrompter.shared.close()
-                self.useFront(model)
+                /// With both cameras on his face is filmed already; a switch to the front one would drop the back camera.
+                if !DaysFace.wanted {
+                    self.useFront(model)
+                }
                 if model.isRecording {
                     self.pickScreen += 1
                 } else {
@@ -125,6 +133,18 @@ final class DaysShoot: ObservableObject {
     }
 
     func screen(_ on: Bool) {
+        /// user-req: a shared screen always comes with his face, in the small window and in its own file (KB, 2026-12-27). iOS shows
+        /// that window only during a take, so sharing starts one.
+        if on, !DaysPace.isRecording, UIApplication.shared.applicationState != .background, let model = MoblinApp.globalModel {
+            daysLog("shoot: screen shared, starting a take")
+            if !DaysFace.wanted {
+                useFront(model)
+            }
+            next = .reaction
+            model.startRecording()
+            driveUploader.event(type: "screen", detail: "on")
+            return
+        }
         guard DaysPace.isRecording else {
             return
         }

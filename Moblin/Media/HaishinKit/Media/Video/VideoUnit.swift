@@ -936,7 +936,7 @@ final class VideoUnit: NSObject, @unchecked Sendable {
         }
         modSampleBuffer.setAttachmentDisplayImmediately()
         let isFirstAfterAttach = completion.isFirstAfterAttach
-        if !showCameraPreview, screenPreviewEnabled {
+        if !showCameraPreview, screenPreviewEnabled, !daysPipFeed.faceInWindow {
             drawable?.enqueue(modSampleBuffer, isFirstAfterAttach: isFirstAfterAttach)
         }
         if externalDisplayPreview {

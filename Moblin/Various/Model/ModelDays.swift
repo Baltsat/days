@@ -8,6 +8,7 @@ private let daysQuickButtons: Set<SettingsQuickButtonType> = [
 ]
 
 nonisolated(unsafe) private var daysTorchPaused = false
+@MainActor private var daysCameraInterrupted = false
 
 extension Model {
     func applyDaysDefaults() {
@@ -55,6 +56,7 @@ extension Model {
         applyDaysFocusMigration()
         daysObserveSubjectArea()
         daysObserveLifecycle()
+        daysObserveCamera()
         daysObserveAudio()
         daysPickStereoMic()
         applyDaysPendingPreset()
@@ -551,9 +553,17 @@ extension Model {
         }
         daysLog("camera off while recording, alerting")
         let content = UNMutableNotificationContent()
+        content.sound = .default
+        /// iOS stops the camera when the small camera window is tucked behind the screen edge, and starts it again when the
+        /// window is pulled out. A repeating banner would only spoil the screen recording.
+        if DaysPip.shared.screenSharing {
+            content.title = "Camera is off, screen and sound still record"
+            content.body = "Pull the small camera window out from the screen edge, or open Days."
+            center.add(UNNotificationRequest(identifier: ids[0], content: content, trigger: nil))
+            return
+        }
         content.title = "Camera is off, sound still records"
         content.body = "Unlock and open Days. Leave it on screen; it dims by itself. Never press the side button."
-        content.sound = .default
         center.add(UNNotificationRequest(identifier: ids[0], content: content, trigger: nil))
         center.add(UNNotificationRequest(identifier: ids[1], content: content,
                                          trigger: UNTimeIntervalNotificationTrigger(timeInterval: 60, repeats: true)))
@@ -576,10 +586,36 @@ extension Model {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                 driveUploader.event(type: "app", detail: detail)
                 MainActor.assumeIsolated {
-                    self.daysCameraOff(detail == "background" ? true : detail == "active" ? false : nil)
+                    if detail == "background" {
+                        DaysPip.shared.window = self.streamPreviewView
+                    } else if detail == "active" {
+                        self.daysCameraOff(false)
+                        DaysPip.shared.window = nil
+                        /// iOS leaves its small window on top when he comes back by the icon: two bubbles at once.
+                        if self.pipController?.isPictureInPictureActive == true {
+                            self.pipController?.stopPictureInPicture()
+                        }
+                    }
                     if detail == "active", self.isRecording, Date().timeIntervalSince(daysMicHeardAt) > 6 {
                         self.daysReviveMic()
                     }
+                }
+            }
+        }
+    }
+
+    /// On 2026-12-26 the camera went on filming in the small window over other apps, but the take kept one frame in 2 s from the
+    /// moment Days left the screen. The camera is off only when iOS says so.
+    private func daysObserveCamera() {
+        let center = NotificationCenter.default
+        for (name, off) in [
+            (Notification.Name.AVCaptureSessionWasInterrupted, true),
+            (Notification.Name.AVCaptureSessionInterruptionEnded, false),
+        ] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    daysCameraInterrupted = off
+                    self.daysCameraOff(off)
                 }
             }
         }
@@ -628,7 +664,9 @@ extension Model {
     }
 
     func daysLogRecordingStart() {
-        if UIApplication.shared.applicationState != .active {
+        if daysCameraInterrupted
+            || UIApplication.shared.applicationState == .background && pipController?.isPictureInPictureActive != true
+        {
             daysCameraOff(true)
         }
         let recording = stream.recording
