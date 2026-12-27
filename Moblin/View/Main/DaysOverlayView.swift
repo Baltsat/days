@@ -803,6 +803,13 @@ final class DaysDim: ObservableObject {
                 }
             }
         }
+        for name in [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.touch()
+                }
+            }
+        }
     }
 
     func touch() {
@@ -837,19 +844,20 @@ final class DaysDim: ObservableObject {
 
     private var lastWhy = ""
 
-    func tick(active: Bool, why: String) {
+    func tick(active: Bool, why: String, panel: Bool) {
         let idle = Int(Date().timeIntervalSince(lastTouch))
+        let delay = panel ? max(60, DaysPrefs.dimSeconds) : DaysPrefs.dimSeconds
         let state = dimmed ? "dimmed" : !active ? "off: \(why)" : touching && idle <= 30 ? "off: finger down" : "waiting"
         if state != lastWhy {
             lastWhy = state
-            daysLog("dim \(state) idle=\(idle)s delay=\(DaysPrefs.dimSeconds)s")
+            daysLog("dim \(state) idle=\(idle)s delay=\(delay)s")
         }
         if !active {
             if dimmed {
                 wake()
             }
         } else if !dimmed, !touching || Date().timeIntervalSince(lastTouch) > 30, DaysPrefs.dimSeconds > 0,
-                  Date().timeIntervalSince(lastTouch) > Double(DaysPrefs.dimSeconds)
+                  Date().timeIntervalSince(lastTouch) > Double(delay)
         {
             savedBrightness = UIScreen.main.brightness
             UIScreen.main.brightness = 0.02
@@ -1001,6 +1009,9 @@ struct DaysDimView: View {
         .onChange(of: dim.dimmed) { dimmed in
             if dimmed {
                 NotificationCenter.default.post(name: .daysCloseCovers, object: nil)
+                if model.showingPanel != .none {
+                    model.toggleShowingPanel(type: nil, panel: .none)
+                }
                 model.disableScreenPreview()
                 if !model.isRecording, !daysWatchLooks {
                     daysCameraParked = true
@@ -1017,13 +1028,14 @@ struct DaysDimView: View {
         }
         .onReceive(daysDimTimer) { _ in
             let why = [
-                model.showingPanel == .none ? nil : "panel \(model.showingPanel)",
                 model.showStealthMode ? "stealth" : nil,
                 DaysPrompter.shared.shown ? "prompter" : nil,
                 UIApplication.shared.applicationState == .background ? "app not on screen" : nil,
                 daysPlayerOnTop ? "player on top" : nil,
             ].compactMap { $0 }
-            dim.tick(active: why.isEmpty, why: why.joined(separator: ", "))
+            /// On 2026-12-27 an open settings panel kept the screen and the camera on for 36 min; the phone got critically hot and
+            /// iOS killed the app on its way to the background (0x8BADF00D).
+            dim.tick(active: why.isEmpty, why: why.joined(separator: ", "), panel: model.showingPanel != .none)
             if dim.dimmed, daysCameraParked, daysWatchLooks {
                 daysCameraParked = false
                 model.attachCamera()
