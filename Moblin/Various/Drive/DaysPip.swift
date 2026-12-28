@@ -35,15 +35,6 @@ final class DaysPip: ObservableObject {
         active && !refused
     }
 
-    /// The main camera is the front one: its picture is a mirror in the bubble, as in the big view.
-    var mainMirrored = false {
-        didSet {
-            if mainMirrored != oldValue {
-                sync()
-            }
-        }
-    }
-
     var visible = true {
         didSet { sync() }
     }
@@ -55,7 +46,11 @@ final class DaysPip: ObservableObject {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 shared.refused = true
-                shared.live = shared.screenSharing
+                shared.swapped = false
+                shared.live = false
+                /// The next tap on the button tries the camera again instead of waiting for one that was never attached.
+                daysFaceAttached = nil
+                DaysFace.shared.use(camera: nil)
             }
         }
     }
@@ -69,7 +64,7 @@ final class DaysPip: ObservableObject {
         }
         active = attached
         hidden = false
-        live = !attached && screenSharing
+        live = false
     }
 
     func faceDelivered() {
@@ -82,9 +77,6 @@ final class DaysPip: ObservableObject {
         }
         screenSharing = true
         hidden = false
-        if !both {
-            live = true
-        }
     }
 
     func screenShareStopped() {
@@ -93,22 +85,17 @@ final class DaysPip: ObservableObject {
         }
         screenSharing = false
         hidden = false
-        if !both {
-            live = false
-        }
     }
 
     private func sync() {
         let on = both && visible
         small.layer.flushAndRemoveImage()
         big.layer.flushAndRemoveImage()
-        /// user-req: while the screen is recorded the bubble shows the camera that films, not an icon (KB, 2026-12-27).
-        let sharedScene = screenSharing && !both
         let mirror = CGAffineTransform(scaleX: -1, y: 1)
-        small.layer.setAffineTransform((sharedScene ? mainMirrored : !swapped) ? mirror : .identity)
+        small.layer.setAffineTransform(!swapped ? mirror : .identity)
         big.layer.setAffineTransform(swapped ? mirror : .identity)
         daysPipFeed.set(face: on ? (swapped ? big : small) : nil,
-                        scene: visible && (sharedScene || both && swapped) ? small : nil,
+                        scene: on && swapped ? small : nil,
                         window: both ? window : nil)
     }
 }
@@ -226,7 +213,18 @@ struct DaysPipWindow: View {
                         DaysPipLayer(view: pip.small)
                     } else {
                         Color.black.opacity(0.55)
-                        if pip.refused {
+                        /// user-req: with one camera the big view shows it already; a copy in the bubble is a double (KB, 2026-12-28).
+                        if pip.screenSharing, !pip.both {
+                            VStack(spacing: 6) {
+                                Image(systemName: "rectangle.on.rectangle")
+                                    .font(.system(size: 24, weight: .semibold))
+                                Text("Screen is recorded")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .multilineTextAlignment(.center)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(12)
+                        } else if pip.refused {
                             Text("Second camera unavailable")
                                 .font(.system(size: 12, weight: .semibold))
                                 .multilineTextAlignment(.center)

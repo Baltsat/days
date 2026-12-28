@@ -3014,7 +3014,6 @@ final class Model: NSObject, ObservableObject {
             params: params,
             onSuccess: {
                 self.streamPreviewView.isMirrored = isMirrored
-                DaysPip.shared.mainMirrored = isMirrored
                 self.externalDisplayStreamPreviewView.isMirrored = isMirrored
                 if let x = self.setCameraZoomX(x: self.zoom.x) {
                     self.setZoomXWhenInRange(x: x)

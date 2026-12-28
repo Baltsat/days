@@ -280,6 +280,8 @@ private func setOrientation(
     #endif
 }
 
+private let daysFaceFormat = CGSize(width: 1280, height: 720)
+
 private enum VideoFormatResult {
     case found(format: AVCaptureDevice.Format, useAutoFrameRate: Bool, useLandscapeInPortrait: Bool)
     case notFound(String)
@@ -291,6 +293,8 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
     let session = makeCaptureSession()
     private var device: AVCaptureDevice?
     private var devices: [CaptureSessionDevice] = []
+    /// The front camera of the running pair; nil with one camera.
+    private var faceId: UUID?
     private var isRunning = false
     private var cameraControlsEnabled = false
     private var captureSize = CGSize(width: 1920, height: 1080)
@@ -406,17 +410,9 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
             list = list.filter { daysFaceSize($0, params) == nil }
             DaysPip.refuse()
         }
+        faceId = list.count > 1 ? list.first { daysFaceSize($0, params) != nil }?.id : nil
         for device in list {
-            setDeviceFormat(
-                device: device.device,
-                /// user-req: two cameras must not lag: the face camera runs at 30 fps at most (its file is a 30 fps side angle),
-                /// the main camera keeps the take's frame rate.
-                fps: daysFaceSize(device, params) == nil ? fps : min(fps, 30),
-                preferAutoFrameRate: preferAutoFps && !multiCam,
-                colorSpace: colorSpace,
-                size: daysFaceSize(device, params),
-                multiCam: list.count > 1
-            )
+            setDeviceFormat(device, multiCam: list.count > 1)
             try attachDevice(device, session, device.id == photoShootDevice?.id)
         }
         if list.count > 1 {
@@ -430,6 +426,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
                     removeOutput(session, device.output)
                 }
                 devices.removeAll { $0.device.device.position == .front }
+                faceId = nil
             }
         }
         device = params.devices.getSceneDevice()?.device
@@ -537,12 +534,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
 
     private func updateDevicesFormat() {
         for device in devices {
-            setDeviceFormat(
-                device: device.device.device,
-                fps: fps,
-                preferAutoFrameRate: preferAutoFps,
-                colorSpace: colorSpace
-            )
+            setDeviceFormat(device.device, multiCam: devices.count > 1)
         }
     }
 
@@ -596,7 +588,8 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         fps: Float64,
         preferAutoFrameRate: Bool,
         colorSpace: AVCaptureColorSpace,
-        multiCam: Bool = false
+        multiCam: Bool = false,
+        face: Bool = false
     ) -> VideoFormatResult {
         var useAutoFrameRate = false
         var useLandscapeInPortrait = false
@@ -629,7 +622,10 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         if formats.isEmpty {
             return .notFound("No format found matching \(height)p\(Int(fps)), \(colorSpace)")
         }
-        formats = formats.filter { !$0.isVideoBinned }
+        /// science-ref: WWDC19 session 249: on A12 every multi-cam format is binned but 1920x1080 and 1920x1440 at 30 fps, so the
+        /// XS Max has no unbinned 720p for the face camera. The main camera never takes a binned format.
+        let unbinned = formats.filter { !$0.isVideoBinned }
+        formats = face && unbinned.isEmpty ? formats : unbinned
         if formats.isEmpty {
             return .notFound("No unbinned video format found")
         }
@@ -668,40 +664,42 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         else {
             return nil
         }
-        return CGSize(width: 1280, height: 720)
+        return daysFaceFormat
     }
 
     private func hasMultiCamFormat(_ device: AVCaptureDevice, _ size: CGSize?) -> Bool {
-        let fps = size == nil ? fps : min(fps, 30)
+        let face = size != nil
+        let fps = face ? min(fps, 30) : fps
         let size = size ?? captureSize
         if case .found = findVideoFormat(device: device, width: Int32(size.width), height: Int32(size.height),
-                                         fps: fps, preferAutoFrameRate: false, colorSpace: colorSpace, multiCam: true)
+                                         fps: fps, preferAutoFrameRate: false, colorSpace: colorSpace, multiCam: true,
+                                         face: face)
         {
             return true
         }
+        let formats = device.formats.filter(\.isMultiCamSupported).map {
+            "\($0.formatDescription.dimensions.width)x\($0.formatDescription.dimensions.height)@\(Int($0.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0))\($0.isVideoBinned ? "b" : "")"
+        }
+        daysLog("no multi-cam format on \(device.localizedName), it has \(Set(formats).sorted().joined(separator: " "))")
         return false
     }
 
-    private func setDeviceFormat(
-        device: AVCaptureDevice?,
-        fps: Float64,
-        preferAutoFrameRate: Bool,
-        colorSpace: AVCaptureColorSpace,
-        size: CGSize? = nil,
-        multiCam: Bool = false
-    ) {
-        guard let device else {
-            return
-        }
-        let size = size ?? captureSize
+    /// user-req: two cameras must not lag: the face camera runs at 30 fps at most (its file is a 30 fps side angle),
+    /// the main camera keeps the take's frame rate.
+    private func setDeviceFormat(_ captureDevice: CaptureDevice, multiCam: Bool) {
+        let device = captureDevice.device
+        let face = faceId == captureDevice.id
+        let fps = face ? min(fps, 30) : fps
+        let size = face ? daysFaceFormat : captureSize
         switch findVideoFormat(
             device: device,
             width: Int32(size.width),
             height: Int32(size.height),
             fps: fps,
-            preferAutoFrameRate: preferAutoFrameRate,
+            preferAutoFrameRate: preferAutoFps && !multiCam,
             colorSpace: colorSpace,
-            multiCam: multiCam
+            multiCam: multiCam,
+            face: face
         ) {
         case let .found(format, useAutoFrameRate, useLandscapeInPortrait):
             applyDeviceFormat(device: device,
@@ -711,7 +709,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
                               useAutoFrameRate: useAutoFrameRate,
                               useLandscapeInPortrait: useLandscapeInPortrait)
         case let .notFound(error):
-            if let (format, altFps) = findClosestVideoFormat(device: device, fps: fps, colorSpace: colorSpace) {
+            if let (format, altFps) = findClosestVideoFormat(device: device, fps: fps, colorSpace: colorSpace, multiCam: multiCam) {
                 applyDeviceFormat(device: device,
                                   format: format,
                                   fps: altFps,
@@ -726,13 +724,15 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
 
     private func findClosestVideoFormat(device: AVCaptureDevice,
                                         fps: Float64,
-                                        colorSpace: AVCaptureColorSpace) -> (AVCaptureDevice.Format, Float64)?
+                                        colorSpace: AVCaptureColorSpace,
+                                        multiCam: Bool) -> (AVCaptureDevice.Format, Float64)?
     {
         let maxWidth = Int32(captureSize.width)
         let formatColorRange = isExternalCameraVideoRange(device, colorRange) ? .full : colorRange
         for tryFps in [fps, 30.0] {
             var formats = device.formats.filter {
-                $0.isFrameRateSupported(tryFps)
+                (!multiCam || $0.isMultiCamSupported)
+                    && $0.isFrameRateSupported(tryFps)
                     && $0.formatDescription.dimensions.width <= maxWidth
                     && !$0.isVideoBinned
                     && $0.supportedColorSpaces.contains(colorSpace)
@@ -802,6 +802,10 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
                               _ attachPhotoShoot: Bool) throws
     {
         let input = try AVCaptureDeviceInput(device: device.device)
+        /// iOS counts a 60 fps format at 60 fps in hardwareCost, whatever rate runs, unless the input says otherwise.
+        if device.id == faceId {
+            input.videoMinFrameDurationOverride = CMTime(value: 1, timescale: 30)
+        }
         let output = AVCaptureVideoDataOutput()
         let relabelToVideoRange = isExternalCameraVideoRange(device.device, colorRange)
         // Should be removed? Forces extra conversion of HLG and AppleLog formats?

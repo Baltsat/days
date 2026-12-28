@@ -128,7 +128,7 @@ extension Model {
     }
 
     func daysFlipCamera() {
-        if daysFaceOn, DaysPip.shared.active {
+        if daysFaceOn, DaysPip.shared.both {
             DaysPip.shared.swapped.toggle()
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             return

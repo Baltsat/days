@@ -29,11 +29,9 @@ final class DaysFace: @unchecked Sendable {
         supported && UserDefaults.standard.bool(forKey: key)
     }
 
+    /// Off in the middle of a take only stops the frames: the file stays open till the take ends, so on again goes on in it.
     func use(camera: UUID?) {
         lock.withLock { self.camera = camera }
-        if camera == nil {
-            stop()
-        }
     }
 
     func accepts(_ id: UUID?) -> Bool {
