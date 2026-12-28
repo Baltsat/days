@@ -35,6 +35,11 @@ final class DaysPip: ObservableObject {
         active && !refused
     }
 
+    /// user-req: the bubble is only for the second camera; a shared screen lights its tray button instead (KB, 2026-12-28).
+    var shown: Bool {
+        active && !hidden
+    }
+
     var visible = true {
         didSet { sync() }
     }
@@ -206,25 +211,14 @@ struct DaysPipWindow: View {
 
     var body: some View {
         ZStack {
-            if pip.active || pip.screenSharing, !pip.hidden {
+            if pip.shown {
                 let at = point(corner)
                 ZStack {
                     if pip.live {
                         DaysPipLayer(view: pip.small)
                     } else {
                         Color.black.opacity(0.55)
-                        /// user-req: with one camera the big view shows it already; a copy in the bubble is a double (KB, 2026-12-28).
-                        if pip.screenSharing, !pip.both {
-                            VStack(spacing: 6) {
-                                Image(systemName: "rectangle.on.rectangle")
-                                    .font(.system(size: 24, weight: .semibold))
-                                Text("Screen is recorded")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .multilineTextAlignment(.center)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(12)
-                        } else if pip.refused {
+                        if pip.refused {
                             Text("Second camera unavailable")
                                 .font(.system(size: 12, weight: .semibold))
                                 .multilineTextAlignment(.center)
@@ -237,7 +231,7 @@ struct DaysPipWindow: View {
                 }
                     .frame(width: size.width, height: size.height)
                     .clipShape(Circle())
-                    .overlay(Circle().stroke(pip.screenSharing ? .red : .white.opacity(0.6), lineWidth: pip.screenSharing ? 4 : 2))
+                    .overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 2))
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                     .contentShape(Circle())
                     .position(x: at.x + drag.width, y: at.y + drag.height)
@@ -276,7 +270,7 @@ struct DaysPipWindow: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: (pip.active || pip.screenSharing) && !pip.hidden)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: pip.shown)
         .onAppear { pip.visible = !dim.dimmed }
         .onChange(of: dim.dimmed) { pip.visible = !$0 }
     }

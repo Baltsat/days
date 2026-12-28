@@ -305,8 +305,10 @@ private struct DaysScreenPickerView: UIViewRepresentable {
 }
 
 private struct DaysScreenButton: View {
+    @ObservedObject var pip = DaysPip.shared
+
     var body: some View {
-        DaysTrayIcon(systemName: "rectangle.on.rectangle") {}
+        DaysTrayIcon(systemName: "rectangle.on.rectangle", on: pip.screenSharing) {}
             .allowsHitTesting(false)
             .overlay(DaysScreenPickerView())
     }

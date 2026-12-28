@@ -15,12 +15,16 @@ struct DaysPipSuite {
     }
 
     @Test
-    func oneCameraWithASharedScreenHasNoCopyInTheBubble() {
+    func aSharedScreenWithOneCameraShowsNoBubble() {
         reset()
         pip.screenShareStarted()
         #expect(pip.screenSharing)
-        #expect(!pip.both)
-        #expect(!pip.live)
+        #expect(!pip.shown)
+        pip.face(attached: true)
+        #expect(pip.shown)
+        pip.face(attached: false)
+        #expect(pip.screenSharing)
+        #expect(!pip.shown)
         reset()
     }
 
