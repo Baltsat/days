@@ -21,6 +21,19 @@ final class DaysFace: @unchecked Sendable {
     private var dropped = 0
     private var used: Set<String> = []
 
+    /// A take cut off by iOS leaves its face file here with no one to send it. It runs on the writer's queue before any new file.
+    private init() {
+        queue.async {
+            let files = (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []
+            for file in files where file.pathExtension == "mp4" {
+                let name = file.deletingPathExtension().lastPathComponent
+                driveUploader.requeue(name: name, startMs: daysScreenStartMs(name), path: file.path, width: 1280, height: 720)
+            }
+        }
+    }
+
+    private static let folder = URL.documentsDirectory.appending(component: "Face")
+
     static var supported: Bool {
         AVCaptureMultiCamSession.isMultiCamSupported
     }
@@ -94,7 +107,7 @@ final class DaysFace: @unchecked Sendable {
         }
         let dims = format.dimensions
         let name = String(phone.dropLast("_phone".count)) + "_webcam"
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appending(component: "Face")
+        let dir = Self.folder
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appending(component: "\(name).mp4")
         used.insert(phone)

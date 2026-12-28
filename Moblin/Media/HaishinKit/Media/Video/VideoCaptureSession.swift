@@ -281,6 +281,9 @@ private func setOrientation(
 }
 
 private let daysFaceFormat = CGSize(width: 1280, height: 720)
+private let daysFaceSmallFormat = CGSize(width: 640, height: 480)
+
+private let daysFaceFrame = CMTime(value: 1, timescale: 30)
 
 private enum VideoFormatResult {
     case found(format: AVCaptureDevice.Format, useAutoFrameRate: Bool, useLandscapeInPortrait: Bool)
@@ -295,6 +298,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
     private var devices: [CaptureSessionDevice] = []
     /// The front camera of the running pair; nil with one camera.
     private var faceId: UUID?
+    private var faceFormat = daysFaceFormat
     private var isRunning = false
     private var cameraControlsEnabled = false
     private var captureSize = CGSize(width: 1920, height: 1080)
@@ -410,13 +414,20 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
             list = list.filter { daysFaceSize($0, params) == nil }
             DaysPip.refuse()
         }
+        faceFormat = daysFaceFormat
         faceId = list.count > 1 ? list.first { daysFaceSize($0, params) != nil }?.id : nil
         for device in list {
             setDeviceFormat(device, multiCam: list.count > 1)
             try attachDevice(device, session, device.id == photoShootDevice?.id)
         }
         if list.count > 1 {
-            daysLog("multi-cam hardwareCost=\(String(format: "%.2f", session.hardwareCost)) pressure=\(String(format: "%.2f", session.systemPressureCost))")
+            daysLogCost()
+            if session.hardwareCost > 1, let face = devices.first(where: { $0.device.id == faceId }) {
+                faceFormat = daysFaceSmallFormat
+                setDeviceFormat(face.device, multiCam: true)
+                (face.input as? AVCaptureDeviceInput)?.videoMinFrameDurationOverride = daysFaceFrame
+                daysLogCost()
+            }
             if session.hardwareCost > 1 {
                 daysLog("face camera skipped: hardwareCost over 1")
                 DaysPip.refuse()
@@ -443,6 +454,10 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         }
         updateCameraControls()
         attachCameraPreviewLayers(params: params)
+    }
+
+    private func daysLogCost() {
+        daysLog("multi-cam hardwareCost=\(String(format: "%.2f", session.hardwareCost)) pressure=\(String(format: "%.2f", session.systemPressureCost)) cameras=\(devices.count)")
     }
 
     func takePhoto(flash: Bool) {
@@ -690,7 +705,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         let device = captureDevice.device
         let face = faceId == captureDevice.id
         let fps = face ? min(fps, 30) : fps
-        let size = face ? daysFaceFormat : captureSize
+        let size = face ? faceFormat : captureSize
         switch findVideoFormat(
             device: device,
             width: Int32(size.width),
@@ -771,7 +786,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
             if format.isVideoHDRSupported {
                 device.automaticallyAdjustsVideoHDREnabled = true
             }
-            daysLog("camera \(format.formatDescription.dimensions.width)x\(format.formatDescription.dimensions.height) hdr \(format.isVideoHDRSupported ? "on" : "not supported") \(device.localizedName) zoom=\(String(format: "%.1f", device.videoZoomFactor))")
+            daysLog("camera \(format.formatDescription.dimensions.width)x\(format.formatDescription.dimensions.height) hdr \(format.isVideoHDRSupported ? "on" : "not supported") \(device.localizedName) \(Int(fps)) fps\(format.isVideoBinned ? " binned" : "")\(format.isMultiCamSupported ? " multi-cam" : "") zoom=\(String(format: "%.1f", device.videoZoomFactor))")
             device.setLowLightBoost(value: nativeLowLightBoost)
             device.daysConfigureContinuousFocus()
             if useAutoFrameRate {
@@ -804,7 +819,7 @@ final class VideoCaptureSession: NSObject, @unchecked Sendable {
         let input = try AVCaptureDeviceInput(device: device.device)
         /// iOS counts a 60 fps format at 60 fps in hardwareCost, whatever rate runs, unless the input says otherwise.
         if device.id == faceId {
-            input.videoMinFrameDurationOverride = CMTime(value: 1, timescale: 30)
+            input.videoMinFrameDurationOverride = daysFaceFrame
         }
         let output = AVCaptureVideoDataOutput()
         let relabelToVideoRange = isExternalCameraVideoRange(device.device, colorRange)
