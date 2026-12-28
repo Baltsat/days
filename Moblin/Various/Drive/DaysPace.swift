@@ -9,18 +9,36 @@ final class DaysPace: @unchecked Sendable {
     private let lock = NSLock()
     private var streaming = false
     private var recording = false
-    private var cameraOff = false
+    private var cameraOffAt: TimeInterval?
+    private var cameraFrameAt: TimeInterval = 0
 
     static var live: Bool {
         shared.lock.withLock { shared.streaming || shared.recording }
     }
 
     static var isCameraOff: Bool {
-        shared.lock.withLock { shared.cameraOff }
+        shared.lock.withLock { shared.cameraOffAt != nil }
     }
 
     static func setCameraOff(_ value: Bool) {
-        shared.lock.withLock { shared.cameraOff = value }
+        shared.lock.withLock { shared.cameraOffAt = value ? shared.cameraOffAt ?? ProcessInfo.processInfo.systemUptime : nil }
+    }
+
+    /// On 2026-12-28 two takes kept one frame in 2 s while the camera filmed: an interruption had begun and iOS never said that it
+    /// ended. A frame from the camera is the proof that it films. True when this frame ends a camera-off state older than 1 s.
+    static func cameraFrame(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        shared.lock.withLock {
+            shared.cameraFrameAt = now
+            guard let at = shared.cameraOffAt, now - at > 1 else {
+                return false
+            }
+            shared.cameraOffAt = nil
+            return true
+        }
+    }
+
+    static func cameraSilent(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        shared.lock.withLock { now - shared.cameraFrameAt > 1 }
     }
 
     static var isRecording: Bool {

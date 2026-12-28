@@ -589,6 +589,7 @@ extension Model {
                     if detail == "background" {
                         DaysPip.shared.window = self.streamPreviewView
                     } else if detail == "active" {
+                        daysCameraInterrupted = false
                         self.daysCameraOff(false)
                         DaysPip.shared.window = nil
                         /// iOS leaves its small window on top when he comes back by the icon: two bubbles at once.
@@ -612,13 +613,23 @@ extension Model {
             (Notification.Name.AVCaptureSessionWasInterrupted, true),
             (Notification.Name.AVCaptureSessionInterruptionEnded, false),
         ] {
-            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+            center.addObserver(forName: name, object: nil, queue: .main) { note in
+                /// The microphone has a capture session of its own; only the camera session is a multi-cam one.
+                guard note.object is AVCaptureMultiCamSession else {
+                    return
+                }
                 MainActor.assumeIsolated {
                     daysCameraInterrupted = off
                     self.daysCameraOff(off)
                 }
             }
         }
+    }
+
+    func daysCameraFilms() {
+        daysLog("camera films again, full frame rate")
+        daysCameraInterrupted = false
+        daysCameraOff(false)
     }
 
     func daysObserveAudio() {
@@ -664,7 +675,7 @@ extension Model {
     }
 
     func daysLogRecordingStart() {
-        if daysCameraInterrupted
+        if daysCameraInterrupted && DaysPace.cameraSilent()
             || UIApplication.shared.applicationState == .background && pipController?.isPictureInPictureActive != true
         {
             daysCameraOff(true)

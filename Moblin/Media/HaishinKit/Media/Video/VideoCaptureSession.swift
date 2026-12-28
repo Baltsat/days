@@ -217,6 +217,11 @@ private final class DeviceOutputHandler: NSObject, AVCaptureVideoDataOutputSampl
         didOutput sampleBuffer: CMSampleBuffer,
         from _: AVCaptureConnection
     ) {
+        if DaysPace.cameraFrame() {
+            DispatchQueue.main.async {
+                MoblinApp.globalModel?.daysCameraFilms()
+            }
+        }
         #if targetEnvironment(macCatalyst)
         guard let sampleBuffer = formatDescriptionMatcher.match(sampleBuffer) else {
             return
