@@ -110,7 +110,19 @@ class WatchModel: NSObject, ObservableObject {
     private var workoutSession: HKWorkoutSession?
     private var workoutBuilder: HKLiveWorkoutBuilder?
 
+    private let phoneLink = DaysPhoneLink()
+    private var askCount = 0
+
     func setup() {
+        phoneLink.onMessage = { [weak self] message in
+            guard message["type"] as? String == WatchMessageFromWatch.daysState.rawValue else {
+                self?.received(message, route: .direct)
+                return
+            }
+            if let data = message["data"] as? Data, let state = try? JSONDecoder().decode(WatchProtocolDaysState.self, from: data) {
+                self?.handleDaysState(state, route: .direct)
+            }
+        }
         if WCSession.isSupported() {
             let session = WCSession.default
             session.delegate = self
@@ -376,10 +388,19 @@ class WatchModel: NSObject, ObservableObject {
 
     private func askDaysState() {
         days.now = .now
-        guard WCSession.default.activationState == .activated else {
+        phoneLink.tick()
+        if days.choose() {
+            daysRouteChanged()
+        }
+        askCount += 1
+        let message = WatchMessageFromWatch.pack(type: .daysState, data: true)
+        let both = !days.linked || askCount % 4 == 0
+        if both || days.route == .direct {
+            phoneLink.send(message)
+        }
+        guard both || days.route == .paired, WCSession.default.activationState == .activated else {
             return
         }
-        let message = WatchMessageFromWatch.pack(type: .daysState, data: true)
         WCSession.default.sendMessage(message, replyHandler: { @Sendable reply in
             guard let data = reply["data"] as? Data,
                   let state = try? JSONDecoder().decode(WatchProtocolDaysState.self, from: data)
@@ -387,24 +408,61 @@ class WatchModel: NSObject, ObservableObject {
                 return
             }
             DispatchQueue.main.async {
-                self.handleDaysState(state)
+                self.handleDaysState(state, route: .paired)
             }
         }, errorHandler: { @Sendable _ in })
     }
 
-    private func handleDaysState(_ state: WatchProtocolDaysState) {
-        if let before = days.state, before.recording != state.recording {
+    private func handleDaysState(_ state: WatchProtocolDaysState, route: DaysRoute) {
+        if route == .paired, let key = state.linkKey {
+            DaysLink.key = key
+        }
+        let before = days.answers[route]?.state
+        days.answers[route] = .init(state: state, at: .now)
+        if days.choose() {
+            daysRouteChanged()
+        }
+        guard route == days.route else {
+            return
+        }
+        if let before, before.recording != state.recording {
             WKInterfaceDevice.current().play(state.recording ? .start : .stop)
         }
         if days.wanted == state.recording {
             days.wanted = nil
         }
-        days.state = state
-        days.answeredAt = .now
         days.startedAt = state.recording ? Date.now.addingTimeInterval(-state.seconds) : nil
         control.isRecording = state.recording
         if preview.daysCameraOff != (state.recording && state.cameraOff) {
             handleDaysCameraOff(state.recording && state.cameraOff)
+        }
+    }
+
+    private func daysRouteChanged() {
+        days.wanted = nil
+        days.pictureAt = nil
+        preview.image = nil
+        preview.daysShot = ""
+        let state = days.linked ? days.state : nil
+        days.startedAt = state?.recording == true ? Date.now.addingTimeInterval(-(state?.seconds ?? 0)) : nil
+        if preview.daysCameraOff {
+            handleDaysCameraOff(false)
+        }
+    }
+
+    func daysSwitchPhone() {
+        guard days.switchPhone() else {
+            return
+        }
+        WKInterfaceDevice.current().play(.click)
+        daysRouteChanged()
+    }
+
+    func send(_ message: [String: Any]) {
+        if days.route == .direct {
+            phoneLink.send(message)
+        } else {
+            WCSession.default.sendMessage(message, replyHandler: nil)
         }
     }
 
@@ -506,27 +564,27 @@ class WatchModel: NSObject, ObservableObject {
 
     func setIsLive(value: Bool) {
         let message = WatchMessageFromWatch.pack(type: .setIsLive, data: value)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func setIsRecording(value: Bool) {
         let message = WatchMessageFromWatch.pack(type: .setIsRecording, data: value)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func setIsMuted(value: Bool) {
         let message = WatchMessageFromWatch.pack(type: .setIsMuted, data: value)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func keepAlive() {
         let message = WatchMessageFromWatch.pack(type: .keepAlive, data: true)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func skipCurrentChatTextToSpeechMessage() {
         let message = WatchMessageFromWatch.pack(type: .skipCurrentChatTextToSpeechMessage, data: true)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func instantReplay(duration: Int) {
@@ -535,27 +593,27 @@ class WatchModel: NSObject, ObservableObject {
             return
         }
         let message = WatchMessageFromWatch.pack(type: .instantReplay, data: data)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func saveReplay() {
         let message = WatchMessageFromWatch.pack(type: .saveReplay, data: true)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func setZoom(x: Double) {
         let message = WatchMessageFromWatch.pack(type: .setZoom, data: Float(x))
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func setZoomPreset(id: UUID) {
         let message = WatchMessageFromWatch.pack(type: .setZoomPreset, data: id.uuidString)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func setScene(id: UUID) {
         let message = WatchMessageFromWatch.pack(type: .setScene, data: id.uuidString)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     private func updateWorkoutStats(stats: WatchProtocolWorkoutStats) {
@@ -563,7 +621,7 @@ class WatchModel: NSObject, ObservableObject {
             return
         }
         let message = WatchMessageFromWatch.pack(type: .updateWorkoutStats, data: data)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     func isShowingStatusThermalState() -> Bool {
@@ -588,7 +646,7 @@ class WatchModel: NSObject, ObservableObject {
 
     func createStreamMarker() {
         let message = WatchMessageFromWatch.pack(type: .createStreamMarker, data: true)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     private func handleWorkoutStateChange(session: HKWorkoutSession,
@@ -638,61 +696,65 @@ extension WatchModel: WCSessionDelegate {
     ) {}
 
     nonisolated func session(_: WCSession, didReceiveMessage message: [String: Any]) {
-        guard let (type, value) = WatchMessageToWatch.unpack(message) else {
+        nonisolated(unsafe) let message = message
+        DispatchQueue.main.async {
+            self.received(message, route: .paired)
+        }
+    }
+
+    private func received(_ message: [String: Any], route: DaysRoute) {
+        guard route == days.route, let (type, data) = WatchMessageToWatch.unpack(message) else {
             return
         }
-        nonisolated(unsafe) let data = value
-        DispatchQueue.main.async {
-            self.numberOfMessagesReceived += 1
-            do {
-                switch type {
-                case .speedAndTotal:
-                    try self.handleSpeedAndTotal(data)
-                case .recordingLength:
-                    try self.handleRecordingLength(data)
-                case .settings:
-                    try self.handleSettings(data)
-                case .chatMessage:
-                    try self.handleChatMessage(data)
-                case .preview:
-                    try self.handlePreview(data)
-                case .daysShot:
-                    self.preview.daysShot = data as? String ?? ""
-                case .daysCameraOff:
-                    self.handleDaysCameraOff(data as? Bool ?? false)
-                case .audioLevel:
-                    try self.handleAudioLevel(data)
-                case .isLive:
-                    try self.handleIsLive(data)
-                case .isRecording:
-                    try self.handleIsRecording(data)
-                case .isMuted:
-                    try self.handleIsMuted(data)
-                case .thermalState:
-                    try self.handleThermalState(data)
-                case .zoom:
-                    try self.handleZoom(data)
-                case .zoomPresets:
-                    try self.handleZoomPresets(data)
-                case .zoomPreset:
-                    try self.handleZoomPreset(data)
-                case .scenes:
-                    try self.handleScenes(data)
-                case .scene:
-                    try self.handleScene(data)
-                case .viewerCount:
-                    self.handleViewerCount(data)
-                case .padelScoreboard:
-                    try self.handlePadelScoreboard(data)
-                case .genericScoreboard:
-                    try self.handleGenericScoreboard(data)
-                case .removeScoreboard:
-                    try self.handleRemoveScoreboard(data)
-                case .scoreboardPlayers:
-                    try self.handleScoreboardPlayers(data)
-                }
-            } catch {}
-        }
+        numberOfMessagesReceived += 1
+        do {
+            switch type {
+            case .speedAndTotal:
+                try self.handleSpeedAndTotal(data)
+            case .recordingLength:
+                try self.handleRecordingLength(data)
+            case .settings:
+                try self.handleSettings(data)
+            case .chatMessage:
+                try self.handleChatMessage(data)
+            case .preview:
+                try self.handlePreview(data)
+            case .daysShot:
+                self.preview.daysShot = data as? String ?? ""
+            case .daysCameraOff:
+                self.handleDaysCameraOff(data as? Bool ?? false)
+            case .audioLevel:
+                try self.handleAudioLevel(data)
+            case .isLive:
+                try self.handleIsLive(data)
+            case .isRecording:
+                try self.handleIsRecording(data)
+            case .isMuted:
+                try self.handleIsMuted(data)
+            case .thermalState:
+                try self.handleThermalState(data)
+            case .zoom:
+                try self.handleZoom(data)
+            case .zoomPresets:
+                try self.handleZoomPresets(data)
+            case .zoomPreset:
+                try self.handleZoomPreset(data)
+            case .scenes:
+                try self.handleScenes(data)
+            case .scene:
+                try self.handleScene(data)
+            case .viewerCount:
+                self.handleViewerCount(data)
+            case .padelScoreboard:
+                try self.handlePadelScoreboard(data)
+            case .genericScoreboard:
+                try self.handleGenericScoreboard(data)
+            case .removeScoreboard:
+                try self.handleRemoveScoreboard(data)
+            case .scoreboardPlayers:
+                try self.handleScoreboardPlayers(data)
+            }
+        } catch {}
     }
 
     nonisolated func sessionReachabilityDidChange(_: WCSession) {}

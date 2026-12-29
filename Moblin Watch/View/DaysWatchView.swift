@@ -3,18 +3,73 @@ import SwiftUI
 private let red = Color(red: 0xE5 / 255, green: 0x09 / 255, blue: 0x14 / 255)
 private let amber = Color(red: 0xF5 / 255, green: 0xA6 / 255, blue: 0x23 / 255)
 
+enum DaysRoute {
+    case paired
+    case direct
+
+    var other: DaysRoute {
+        self == .paired ? .direct : .paired
+    }
+}
+
+struct DaysAnswer {
+    let state: WatchProtocolDaysState
+    let at: Date
+}
+
 @MainActor
 class DaysWatch: ObservableObject {
     @Published var now = Date.now
-    @Published var state: WatchProtocolDaysState?
+    @Published var answers: [DaysRoute: DaysAnswer] = [:]
+    @Published private(set) var route = DaysRoute.paired
     @Published var wanted: Bool?
-    var answeredAt: Date?
+    private var picked: DaysRoute?
     var startedAt: Date?
     var pictureAt: Date?
     var wantedAt = Date.distantPast
 
     private func fresh(_ at: Date?, _ seconds: Double) -> Bool {
         at.map { now.timeIntervalSince($0) < seconds } ?? false
+    }
+
+    var state: WatchProtocolDaysState? {
+        answers[route]?.state
+    }
+
+    private var answeredAt: Date? {
+        answers[route]?.at
+    }
+
+    private func rank(_ route: DaysRoute) -> Int {
+        guard let answer = answers[route], fresh(answer.at, 10) else {
+            return 0
+        }
+        return answer.state.recording ? 3 : answer.state.onScreen ? 2 : 1
+    }
+
+    /// The phone that records comes first, then the one with Days open. His own choice stays while that phone answers.
+    func choose() -> Bool {
+        if let picked, rank(picked) == 0 {
+            self.picked = nil
+        }
+        let best = picked ?? (rank(route.other) > rank(route) ? route.other : route)
+        guard best != route else {
+            return false
+        }
+        route = best
+        return true
+    }
+
+    var otherPhone: String? {
+        rank(route.other) > 0 ? answers[route.other]?.state.phone : nil
+    }
+
+    func switchPhone() -> Bool {
+        guard otherPhone != nil else {
+            return false
+        }
+        picked = route.other
+        return choose()
     }
 
     var linked: Bool {
@@ -113,7 +168,8 @@ struct DaysWatchView: View {
     private var message: (icon: String, title: String, text: String, color: Color) {
         if !days.linked {
             return ("iphone.slash", "iPhone does not answer",
-                    [days.lastSeen, "Keep it close, with Bluetooth on."].compactMap { $0 }.joined(separator: ". "), .white)
+                    [days.lastSeen, DaysLink.key == nil ? "Open Days once on the iPhone paired with this watch." :
+                        "Open Days on the iPhone and keep it close, with Bluetooth on."].compactMap { $0 }.joined(separator: ". "), .white)
         }
         if days.blind {
             return ("video.slash.fill", "Only sound records", "Unlock the iPhone and open Days.", red)
@@ -182,11 +238,25 @@ struct DaysWatchView: View {
             .accessibilityAddTraits(.isButton)
     }
 
+    @ViewBuilder
     private var small: some View {
-        Text(details + (quiet ? " · quiet, saving space" : ""))
+        let text = Text(details + (quiet ? " · quiet, saving space" : ""))
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
-            .minimumScaleFactor(0.7)
+        if days.otherPhone != nil {
+            Button {
+                model.daysSwitchPhone()
+            } label: {
+                (Text(Image(systemName: "arrow.left.arrow.right")).font(.system(size: 11, weight: .bold)) + Text(" ") + text)
+                    .minimumScaleFactor(0.7)
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Switch to \(days.otherPhone ?? "")")
+        } else {
+            text.minimumScaleFactor(0.7)
+        }
     }
 
     @ViewBuilder
@@ -219,6 +289,9 @@ struct DaysWatchView: View {
             VStack(spacing: 4) {
                 status()
                 empty.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if days.otherPhone != nil {
+                    small.lineLimit(1)
+                }
                 button
             }
         }

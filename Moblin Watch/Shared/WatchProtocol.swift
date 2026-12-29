@@ -98,6 +98,7 @@ struct WatchProtocolDaysState: Codable, Equatable {
     var charging: Bool
     var uploads: Int
     var shot: String
+    var linkKey: Data?
 }
 
 struct WatchProtocolChatSegment: Codable {

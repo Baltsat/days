@@ -417,6 +417,7 @@ final class DaysIndex: ObservableObject {
     private var youTubeOffsets = UserDefaults.standard.dictionary(forKey: daysYouTubeOffsetsKey) as? [String: Int] ?? [:]
     private var youTubeMap = UserDefaults.standard.dictionary(forKey: daysYouTubeMapKey) as? [String: String] ?? [:]
     private var seeded = false
+    private var linkKeyFetched = false
     private var generating = false
     private var titling = false
     private var pulls = 0
@@ -1119,6 +1120,9 @@ final class DaysIndex: ObservableObject {
     }
 
     private func pullExtras(folder: String) async {
+        if !linkKeyFetched {
+            linkKeyFetched = await (try? DaysWatchLink.fetchKey(api, folder: folder)) != nil
+        }
         if !seeded {
             seeded = true
             var own = UserDefaults.standard.string(forKey: daysIndexPhoneFileKey)

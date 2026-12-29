@@ -16,7 +16,7 @@ private let daysPhoneLabel: String = {
 
 extension Model {
     nonisolated func isWatchReachable() -> Bool {
-        WCSession.default.activationState == .activated && WCSession.default.isReachable
+        DaysWatchLink.connected || WCSession.default.activationState == .activated && WCSession.default.isReachable
     }
 
     private func sendMessageToWatch(
@@ -25,6 +25,10 @@ extension Model {
         replyHandler: (([String: Any]) -> Void)? = nil,
         errorHandler: ((any Error) -> Void)? = nil
     ) {
+        if DaysWatchLink.connected {
+            DaysWatchLink.shared.send(WatchMessageToWatch.pack(type: type, data: data), picture: type == .preview)
+            return
+        }
         WCSession.default.sendMessage(
             WatchMessageToWatch.pack(type: type, data: data),
             replyHandler: replyHandler,
@@ -407,7 +411,8 @@ extension Model {
             battery: Int((battery.level * 100).rounded()),
             charging: isBatteryCharging(),
             uploads: daysNetStatus.queueCount,
-            shot: DaysScorer.shared.shot
+            shot: DaysScorer.shared.shot,
+            linkKey: DaysLink.key
         )
     }
 
@@ -432,6 +437,7 @@ extension Model: WCSessionDelegate {
         case .activated:
             DispatchQueue.main.async {
                 self.setLowFpsImage()
+                DaysWatchLink.shared.start()
             }
         default:
             break

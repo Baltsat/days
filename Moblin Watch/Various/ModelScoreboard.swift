@@ -121,7 +121,7 @@ extension WatchModel {
             return
         }
         let message = WatchMessageFromWatch.pack(type: .updatePadelScoreboard, data: data)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     private func sendUpdateGenericScoreboard(action: WatchProtocolGenericScoreboardActionType) {
@@ -130,7 +130,7 @@ extension WatchModel {
             return
         }
         let message = WatchMessageFromWatch.pack(type: .updateGenericScoreboard, data: data)
-        WCSession.default.sendMessage(message, replyHandler: nil)
+        send(message)
     }
 
     private func isCurrentSetCompleted(scoreboard: WatchProtocolPadelScoreboard) -> Bool {
