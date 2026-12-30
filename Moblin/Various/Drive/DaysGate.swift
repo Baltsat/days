@@ -19,6 +19,7 @@ struct DaysGate {
     /// one pose with nobody talking, singing, playing or typing is kept for 5 minutes; the rest goes to the side file like an empty
     /// stretch. KB marked quiet still stretches of 140-300 s as "keep", so shorter ones are never touched.
     var still = 300.0
+    var left = 300.0
     private(set) var stillSince = 0.0
     private(set) var posedAt = 0.0
     private(set) var voicedAt = 0.0
@@ -28,13 +29,49 @@ struct DaysGate {
     private(set) var emptyAt = 0.0
     private(set) var emptyLooks = 0
     private(set) var lastDeaf = 0.0
+    private(set) var blindSince = 0.0
+    private(set) var heardAt = 0.0
 
     mutating func deaf(_ now: Double) {
         lastDeaf = now
     }
 
     func canDrop(_ now: Double) -> Bool {
-        isEmpty(now) && now - lastActive > drop && now - lastDeaf > drop
+        isEmpty(now) && now - lastActive > drop && hears(now)
+    }
+
+    /// The sound classifier works and has missed nothing. A dropped stretch is not kept anywhere, so without it nothing is dropped.
+    private func hears(_ now: Double) -> Bool {
+        now - lastDeaf > drop && now - heardAt < fresh
+    }
+
+    mutating func heard(_ now: Double) {
+        heardAt = now
+    }
+
+    /// user-req: a stretch can be junk with KB in it too (KB, 2026-12-30). There is no picture: the lens is covered, it is dark, or iOS took
+    /// the camera away and the last frame stands blurred. Only the voice can be worth keeping then, so noise does not count.
+    mutating func sight(_ now: Double, blind: Bool) {
+        blindSince = blind ? (blindSince > 0 ? blindSince : now) : 0
+    }
+
+    /// Nobody has been in the picture for a while, whatever moves or sounds in it.
+    func isLeft(_ now: Double) -> Bool {
+        emptySince > 0 && now - emptySince > empty && now - lastTick < alive
+    }
+
+    /// user-req: KB is gone and only the street, a fan or leaves go on (KB, 2026-12-30). Noise and movement in the background kept such
+    /// stretches whole. A camera that is carried moves the whole picture, which counts as a voice, so his walks are not touched.
+    func canLeave(_ now: Double) -> Bool {
+        isLeft(now) && now - emptySince > left && now - voicedAt > left && now - emptyAt < fresh && hears(now)
+    }
+
+    func isBlind(_ now: Double) -> Bool {
+        blindSince > 0 && now - lastTick < alive
+    }
+
+    func canSkip(_ now: Double) -> Bool {
+        isBlind(now) && now - blindSince > drop && now - voicedAt > drop && hears(now)
     }
 
     mutating func voice(_ now: Double) {
@@ -58,7 +95,7 @@ struct DaysGate {
     }
 
     func canTrim(_ now: Double) -> Bool {
-        isStill(now) && now - stillSince > still && now - lastDeaf > drop
+        isStill(now) && now - stillSince > still && hears(now)
     }
 
     mutating func reset(_ now: Double) {
@@ -71,6 +108,8 @@ struct DaysGate {
         emptySince = 0
         emptyAt = 0
         emptyLooks = 0
+        blindSince = 0
+        heardAt = now
     }
 
     mutating func tick(_ now: Double) {
@@ -97,11 +136,11 @@ struct DaysGate {
     }
 
     func wantsLook(_ now: Double, last: Double) -> Bool {
-        (now - lastActive > 8 || isStill(now)) && now - last >= 10
+        (now - lastActive > 8 || isStill(now) || isLeft(now)) && now - last >= 10
     }
 
     func listening(_ now: Double) -> Bool {
-        now - lastActive > quiet || isStill(now)
+        now - lastActive > quiet || isStill(now) || isBlind(now) || isLeft(now)
     }
 
     func isEmpty(_ now: Double) -> Bool {

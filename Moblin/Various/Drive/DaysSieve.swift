@@ -1,8 +1,10 @@
 import Foundation
 
 /// user-req: an empty stretch is not uploaded and nothing wanted is lost. The recorder never stops. While a stretch is empty
-/// (DaysGate canDrop: nobody for 60 s and nothing moved or sounded for 120 s) the take is closed and the segments go only to a side
-/// file on the phone, kept a week. On wake a new take starts with the last 20 s before the wake, its times moved to start at zero.
+/// (DaysGate canDrop: nobody for 60 s and nothing moved or sounded for 120 s) the take is closed. On wake a new take starts with the
+/// last 20 s before the wake, its times moved to start at zero.
+/// user-req: a stretch stays only until it has been judged (KB, 2026-12-30): what leaves the last 20 s is gone. From the wake until the new
+/// take is open everything also goes to a side file, which is deleted when the take has it.
 /// science-ref: a take with a hole in its timeline is cut short at the hole by AVFoundation (1015 s read as 302 s) and ffmpeg
 /// shifts the audio after it, so the stretch is cut out as a take boundary, never as a hole inside one file.
 final class DaysSieve {
@@ -37,6 +39,7 @@ final class DaysSieve {
     private var audioTrack: UInt32?
     private var shift: [UInt32: UInt64] = [:]
     private var side: FileHandle?
+    private var sideFile: URL?
     private var resumedAt = -1000.0
 
     static var enabled: Bool {
@@ -79,6 +82,7 @@ final class DaysSieve {
         skippedBytes = 0
         try? side?.close()
         side = nil
+        sideFile = nil
         lock.withLock { deepSince = nil }
     }
 
@@ -107,6 +111,7 @@ final class DaysSieve {
                 return .hold
             }
             state = .waking
+            ring.forEach { store($0.data) }
             hold(data, start, end, trim: false)
             return .wake
         case .waking:
@@ -121,13 +126,12 @@ final class DaysSieve {
         }
         if state == .waking, let last = ring.last {
             hold(data, last.end, last.end, trim: false)
-        } else {
-            store(data)
         }
         return nil
     }
 
-    func resume() -> [Data] {
+    /// `opened`: the new take has a file. Without one the side file stays, for a week.
+    func resume(opened: Bool) -> [Data] {
         guard state != .open else {
             return []
         }
@@ -146,13 +150,17 @@ final class DaysSieve {
         ring = []
         try? side?.close()
         side = nil
+        if opened, let sideFile {
+            try? FileManager.default.removeItem(at: sideFile)
+        }
+        sideFile = nil
         return out
     }
 
     private func hold(_ data: Data, _ start: Double, _ end: Double, trim: Bool) {
-        store(data)
         ring.append((data, start, end))
         guard trim else {
+            store(data)
             while ring.count > 1, ring.reduce(0, { $0 + $1.data.count }) > 64 << 20 {
                 ring.removeFirst()
             }
@@ -168,6 +176,7 @@ final class DaysSieve {
     private func store(_ data: Data) {
         if side == nil, let sideDir, !name.isEmpty {
             let url = sideDir.appendingPathComponent(name + ".empty.mp4")
+            sideFile = url
             if !FileManager.default.fileExists(atPath: url.path) {
                 try? initSegment.write(to: url)
             }
@@ -195,10 +204,7 @@ final class DaysSieve {
         }
         kept.sort { $0.1 < $1.1 }
         var total = kept.reduce(0) { $0 + $1.2 }
-        /// A still person is held at full rate, about 11 GB an hour, so the side files may take a quarter of the free space, 4 to 16 GB.
-        let free = (try? sideDir.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity ?? 0
-        let limit = min(16 << 30, max(4 << 30, free / 4))
-        while total > limit, kept.count > 1 {
+        while total > 4 << 30, kept.count > 1 {
             total -= kept[0].2
             try? FileManager.default.removeItem(at: kept.removeFirst().0)
         }

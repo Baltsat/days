@@ -733,6 +733,10 @@ struct MainView: View {
                 model.toast.onTapped?()
             }
             .persistentSystemOverlays(.hidden)
+            /// user-req: while a take records, the screen must not lock unless KB presses the side button (KB, 2026-12-30). On 2026-12-30 at 09:04
+            /// and 10:14 a hand on the black screen pulled a system sheet over Days: iOS stopped the camera at once and locked the
+            /// phone 2 minutes later, because only the app in front can keep the screen on. Now the first swipe from an edge does nothing.
+            .defersSystemGestures(on: model.isRecording ? .all : [])
             #if targetEnvironment(macCatalyst)
             all
             #else

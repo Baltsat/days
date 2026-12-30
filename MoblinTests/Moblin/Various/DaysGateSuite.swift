@@ -1,0 +1,77 @@
+import Foundation
+@testable import Moblin
+import Testing
+
+/// A minute-by-minute life of a take, one tick a second. A dropped stretch is not kept, so every way to lose KB is here.
+struct DaysGateSuite {
+    private func run(_ seconds: Int, person: Bool, voice: Int? = nil, noise: Bool = true, blind: Bool = false, hears: Bool = true,
+                     from: DaysGate? = nil) -> DaysGate
+    {
+        var gate = from ?? DaysGate()
+        let start = from?.lastTick ?? 1000
+        if from == nil {
+            gate.reset(start)
+        }
+        for s in 1 ... seconds {
+            let now = start + Double(s)
+            gate.tick(now)
+            gate.sight(now, blind: blind)
+            if noise {
+                gate.active(now)
+            }
+            if hears {
+                gate.heard(now)
+            }
+            if let voice, s % voice == 0 {
+                gate.voice(now)
+            }
+            if s % 10 == 0 {
+                gate.look(now, person: person)
+            }
+        }
+        return gate
+    }
+
+    private func junk(_ gate: DaysGate) -> Bool {
+        gate.canLeave(gate.lastTick) || gate.canSkip(gate.lastTick) || gate.canDrop(gate.lastTick)
+    }
+
+    @Test
+    func nobodyAndOnlyTheStreet() {
+        #expect(!junk(run(300, person: false)))
+        #expect(junk(run(320, person: false)))
+    }
+
+    @Test
+    func aVoiceKeepsAnEmptyPicture() {
+        #expect(!junk(run(1200, person: false, voice: 200)))
+        #expect(!junk(run(1200, person: false, voice: 100, blind: true)))
+    }
+
+    @Test
+    func noPictureAndNoVoice() {
+        #expect(!junk(run(115, person: false, blind: true)))
+        #expect(junk(run(130, person: false, blind: true)))
+    }
+
+    @Test
+    func kbInThePictureStays() {
+        #expect(!junk(run(1200, person: true)))
+        #expect(!junk(run(1200, person: true, noise: false)))
+    }
+
+    @Test
+    func deafDropsNothing() {
+        #expect(!junk(run(1200, person: false, hears: false)))
+        #expect(!junk(run(1200, person: false, noise: false, hears: false)))
+        #expect(!junk(run(1200, person: false, blind: true, hears: false)))
+    }
+
+    @Test
+    func hisReturnEndsIt() {
+        let away = run(600, person: false)
+        #expect(junk(away))
+        #expect(!junk(run(10, person: true, from: away)))
+        #expect(!junk(run(2, person: false, voice: 1, from: away)))
+    }
+}

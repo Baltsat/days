@@ -576,15 +576,30 @@ extension Model {
                 self?.startRecording()
             }
         }
+        /// user-req: one action starts the take and locks the phone into it (KB, 2026-12-30). Only a supervised iPhone lets an app turn Guided
+        /// Access on, so it goes the other way round: his triple click turns it on, and that starts the take. Its end stops nothing.
+        NotificationCenter.default.addObserver(forName: UIAccessibility.guidedAccessStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                let on = UIAccessibility.isGuidedAccessEnabled
+                daysLog("guided access \(on)")
+                if on, let self, !self.isRecording {
+                    self.startRecording()
+                }
+            }
+        }
         let events: [(Notification.Name, String)] = [
             (UIApplication.protectedDataWillBecomeUnavailableNotification, "locked"),
             (UIApplication.protectedDataDidBecomeAvailableNotification, "unlocked"),
             (UIApplication.didEnterBackgroundNotification, "background"),
+            (UIApplication.willResignActiveNotification, "covered"),
             (UIApplication.didBecomeActiveNotification, "active"),
         ]
         for (name, detail) in events {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                 driveUploader.event(type: "app", detail: detail)
+                MainActor.assumeIsolated {
+                    daysLog("app \(detail), recording=\(self.isRecording), last touch: \(daysDim.lastTouchNote)")
+                }
                 MainActor.assumeIsolated {
                     if detail == "background" {
                         DaysPip.shared.window = self.streamPreviewView

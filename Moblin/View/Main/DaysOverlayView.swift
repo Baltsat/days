@@ -700,6 +700,7 @@ struct DaysOverlayView: View {
         }
         .fullScreenCover(isPresented: $showHome) {
             DaysHomeView(index: daysIndex).environmentObject(model)
+                .defersSystemGestures(on: model.isRecording ? .all : [])
         }
         .onReceive(NotificationCenter.default.publisher(for: .daysCloseCovers)) { _ in
             if showHome {
@@ -818,6 +819,13 @@ final class DaysDim: ObservableObject {
         lastTouch = Date()
     }
 
+    /// Where the last touch was and how long ago: tells a stray swipe from an edge from the side button.
+    var touchedAt = (point: CGPoint.zero, time: Date.distantPast)
+
+    var lastTouchNote: String {
+        String(format: "%.1f s ago at %.0f,%.0f", min(Date().timeIntervalSince(touchedAt.time), 99999), touchedAt.point.x, touchedAt.point.y)
+    }
+
     /// user-req: while Days is open the system never dims or locks the screen on its own; Days dims itself. After 10 min with no touch, iOS may lock again.
     var keepAwake: Bool {
         Date().timeIntervalSince(lastTouch) < 600 || daysWatchLooks
@@ -913,6 +921,9 @@ private final class DaysTouchObserver: UIGestureRecognizer {
         MainActor.assumeIsolated {
             daysDim.touch()
             daysDim.touching = active
+            if let touch = event.allTouches?.first {
+                daysDim.touchedAt = (touch.location(in: nil), Date())
+            }
         }
         if !active {
             state = .failed

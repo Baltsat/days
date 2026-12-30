@@ -93,6 +93,11 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         return lock.withLock { gate.canTrim(now) } && Self.enabled
     }
 
+    var skippable: Bool {
+        let now = CACurrentMediaTime()
+        return lock.withLock { gate.canSkip(now) || gate.canLeave(now) } && Self.enabled
+    }
+
     var shot: String {
         if calm {
             return "calm · 2 fps"
@@ -183,7 +188,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         let accept: Bool = lock.withLock {
             guard audioBacklog < (listening ? 96 : 8) else {
                 skipped += 1
-                if listening, loud {
+                if listening, loud || gate.isBlind(now) {
                     gate.deaf(now)
                 }
                 return false
@@ -227,7 +232,12 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         var changed = reference.isEmpty
         if let (luma, sharp, samples) = Self.pixels(image) {
             bucket.luma += luma
-            lock.withLock { dark = luma < 30 }
+            /// science-ref: frames of 187 phone takes: a covered lens or a pocket has 98% of the picture under 10 of 255, KB by one dim lamp has 18 and more.
+            let blind = DaysPace.isCameraOff || samples.sorted()[samples.count * 98 / 100] < 10
+            lock.withLock {
+                dark = luma < 30
+                gate.sight(now, blind: blind)
+            }
             bucket.sharp.append(sharp)
             if previous.count == samples.count {
                 let step = Self.diff(samples, previous)
@@ -304,6 +314,16 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             saw("hands", now)
         }
         var person = !faceBoxes.isEmpty || !bodies.isEmpty || hand
+        /// user-req: KB films sunrises and sunsets on purpose and keeps them (his marks, 2026-12-02). Nobody is in such a picture and nobody speaks.
+        /// science-ref: "sunset_sunrise" is 0.18-0.45 on his sunrise of 2026-11-17 and under 0.03 on the plain lawn under clouds.
+        if looked, !person, lock.withLock({ gate.isLeft(now) || gate.isEmpty(now) }) {
+            let scene = VNClassifyImageRequest()
+            try? VNImageRequestHandler(cvPixelBuffer: image, options: [:]).perform([scene])
+            if (scene.results ?? []).contains(where: { $0.identifier == "sunset_sunrise" && $0.confidence > 0.1 }) {
+                person = true
+                saw("sunset", now)
+            }
+        }
         if looked, lock.withLock({ person ? gate.wantsPose(now) : gate.listening(now) }) {
             t = CACurrentMediaTime()
             let (found, outline) = DaysPerson.look(VNImageRequestHandler(cvPixelBuffer: image, options: [:]))
@@ -505,6 +525,7 @@ extension DaysScorer: SNResultsObserving {
             return
         }
         let confidence = speech.confidence
+        lock.withLock { gate.heard(CACurrentMediaTime()) }
         if confidence > 0.5 {
             saw("speech", CACurrentMediaTime())
         }
