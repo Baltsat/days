@@ -212,6 +212,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             return
         }
         DaysScorer.shared.offerVideo(sampleBuffer)
+        DaysLightKeeper.shared.offer(sampleBuffer)
         queue.async {
             self.appendVideoInternal(sampleBuffer)
         }

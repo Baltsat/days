@@ -281,6 +281,9 @@ extension Model {
 
     func setIsRecording(value: Bool) {
         isRecording = value
+        if !value {
+            DaysLightKeeper.shared.takeStopped()
+        }
         updateScreenAutoOff()
         updateLiveActivity()
         updateMacStatusItem()
