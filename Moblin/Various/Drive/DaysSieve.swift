@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// user-req: an empty stretch is not uploaded and nothing wanted is lost. The recorder never stops. While a stretch is empty
 /// (DaysGate canDrop: nobody for 60 s and nothing moved or sounded for 120 s) the take is closed. On wake a new take starts with the
@@ -53,16 +54,15 @@ final class DaysSieve {
     private var resumedAt = -1000.0
     /// Files of builds up to 468 end in ".empty.mp4": judged junk of the last week, never uploaded.
     private static let keptSuffix = ".kept.mp4"
-    private static let writing = NSLock()
-    private static var writingName: String?
+    private static let writing = OSAllocatedUnfairLock<String?>(initialState: nil)
 
     /// The side file this process is still writing. A kill clears it; what is left on disk is then uploaded.
     static var writingSide: String? {
-        writing.withLock { writingName }
+        writing.withLock { $0 }
     }
 
     static func setWritingSide(_ name: String?) {
-        writing.withLock { writingName = name }
+        writing.withLock { $0 = name }
     }
 
     static func keptFiles(in dir: URL) -> [URL] {
