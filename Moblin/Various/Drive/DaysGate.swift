@@ -23,6 +23,11 @@ struct DaysGate {
     /// science-ref: his take of 2027-01-02 09:00: 4 absences of 62-108 s in 10 minutes, and 5 minutes of patience kept them all. At 30 s the
     /// archive (185 takes, 69 h) gives up 7.7% of the time; 30 of those pieces checked by eye.
     var left = 30.0
+    /// user-req: the worst mistake is a return that is not saved; some empty seconds more are fine (KB, 2027-01-02).
+    /// science-ref: 630 settings over 41 takes with a fixed camera (1619 returns, every 2 s marked): a look every 5 s with 16 s kept before the
+    /// return is late for none of them and removes 61% of the empty time; every 10 s with 12 s was late for 65, by up to 6 s. A shorter
+    /// patience than 30 s removes 1-3% more and doubles the number of pieces.
+    var look = 5.0
     /// He may speak from behind the camera with pauses.
     var mute = 45.0
     /// In the dark the eye misses him, so there it waits.
@@ -160,7 +165,7 @@ struct DaysGate {
     }
 
     func wantsLook(_ now: Double, last: Double) -> Bool {
-        (now - lastActive > 8 || isStill(now) || isLeft(now)) && now - last >= 10
+        (now - lastActive > 8 || isStill(now) || isLeft(now)) && now - last >= look
     }
 
     func listening(_ now: Double) -> Bool {

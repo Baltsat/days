@@ -91,6 +91,13 @@ final class DaysQueue: ObservableObject {
         }
     }
 
+    func remove(_ name: String) {
+        items.removeAll { $0.name == name }
+        if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: daysQueueKey)
+        }
+    }
+
     func attachYouTube(_ id: String) {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         if let index = items.firstIndex(where: { $0.youTubeId == nil && now - $0.startMs < 1_800_000 }) {

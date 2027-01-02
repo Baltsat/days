@@ -904,7 +904,11 @@ final class DaysIndex: ObservableObject {
         var merged: [DaysScene] = []
         for scene in raw {
             let isLive = scene.endMs == nil
-            if var last = merged.last, scene.startMs <= (last.endMs ?? now) + daysMergeGapMs {
+            /// Two angles of one moment are one scene. A piece that follows another of the same angle is a scene of its own, or the shorter
+            /// of them could not be opened.
+            if var last = merged.last, scene.startMs <= (last.endMs ?? now) + daysMergeGapMs,
+               scene.startMs < (last.endMs ?? now) || !scene.angles.contains(where: { new in last.angles.contains { $0.angle == new.angle } })
+            {
                 for angle in scene.angles {
                     if let index = last.angles.firstIndex(where: { $0.angle == angle.angle }) {
                         if angle.bytes > last.angles[index].bytes {

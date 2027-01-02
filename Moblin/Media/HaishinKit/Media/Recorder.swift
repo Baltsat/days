@@ -90,6 +90,9 @@ final class Recorder: NSObject, @unchecked Sendable {
     private var held: [(Data, AVAssetSegmentType, AVAssetSegmentReport?)] = []
     private let sieve = DaysSieve()
     private var wakeAskedAt = 0.0
+    /// The host clock at the recorder's time zero.
+    private var origin = 0.0
+    private var fileIsNew = false
     weak var delegate: (any RecorderDelegate)?
 
     func setAudioChannelsMap(map: [Int: Int]) {
@@ -146,11 +149,16 @@ final class Recorder: NSObject, @unchecked Sendable {
                 if let initSegment = self.initSegment {
                     self.fileHandle?.write(initSegment)
                     let skipped = (self.sieve.skippedSeconds, self.sieve.skippedBytes, self.sieve.heldSeconds)
+                    let heldStart = self.sieve.heldStart
                     let resumed = self.sieve.resume(opened: self.fileHandle != nil)
                     if !resumed.isEmpty {
-                        driveUploader.backdate(seconds: skipped.2)
+                        driveUploader.backdate(seconds: heldStart.map(self.secondsAgo) ?? skipped.2)
                     }
                     driveUploader.segment(initSegment, initial: true)
+                    self.fileIsNew = resumed.isEmpty
+                    if !resumed.isEmpty, let heldStart {
+                        self.noteFirstFrame(heldStart)
+                    }
                     for data in resumed {
                         self.fileHandle?.write(data)
                         driveUploader.segment(data, initial: false)
@@ -371,6 +379,7 @@ final class Recorder: NSObject, @unchecked Sendable {
         }
         if !basePresentationTimeStamp.isValid {
             basePresentationTimeStamp = sampleBuffer.presentationTimeStamp
+            origin = basePresentationTimeStamp.seconds
         }
         guard let sampleBuffer = sampleBuffer
             .replacePresentationTimeStamp(sampleBuffer.presentationTimeStamp - basePresentationTimeStamp)
@@ -734,6 +743,14 @@ final class Recorder: NSObject, @unchecked Sendable {
 }
 
 extension Recorder {
+    fileprivate func secondsAgo(_ time: Double) -> Double {
+        max(0, CACurrentMediaTime() - origin - time)
+    }
+
+    fileprivate func noteFirstFrame(_ time: Double) {
+        driveUploader.firstFrame(ms: Int64((Date().timeIntervalSince1970 - secondsAgo(time)) * 1000))
+    }
+
     fileprivate func askWake() {
         wakeAskedAt = CACurrentMediaTime()
         daysLog("sieve: wake, asking for a new take")
@@ -790,6 +807,7 @@ extension Recorder: AVAssetWriterDelegate {
     private func output(_ segmentData: Data, _ segmentType: AVAssetSegmentType, _ segmentReport: AVAssetSegmentReport?) {
         var segmentData = segmentData
         if segmentType == .initialization {
+            fileIsNew = true
             sieve.sideDir = createAndGetDirectoryWithoutBackup(name: "DaysEmpty")
             sieve.begin(initSegment: segmentData)
         } else if !replay {
@@ -804,9 +822,14 @@ extension Recorder: AVAssetWriterDelegate {
                 }
                 return
             }
+            let firstWaiting = sieve.heldStart
             switch sieve.offer(segmentData, start: start, end: end) {
             case let .pass(data):
                 segmentData = data
+                if fileIsNew {
+                    fileIsNew = false
+                    noteFirstFrame(firstWaiting ?? start)
+                }
             case .pause:
                 let why = DaysScorer.shared.skippable ? "nobody or no picture, and no voice" : DaysScorer.shared.trimmable ? "still" : "empty"
                 daysLog(String(format: "sieve: %@ since %.0f s, take closed, the rest is not kept", why, start))

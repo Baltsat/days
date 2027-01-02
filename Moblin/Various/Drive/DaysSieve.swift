@@ -23,8 +23,8 @@ final class DaysSieve {
         case wake
     }
 
-    /// A look comes every 10 s at the latest, so his return is inside.
-    static let preroll = 12.0
+    /// See DaysGate.look: with a look every 5 s his return is inside.
+    static let preroll = 16.0
     static let settle = 10.0
     static let rest = 20.0
     static let room = 200 << 20
@@ -105,6 +105,11 @@ final class DaysSieve {
             deepSince = nil
             doubtSince = nil
         }
+    }
+
+    /// Where the oldest waiting segment begins, in the clock of the recorder.
+    var heldStart: Double? {
+        ring.first?.start
     }
 
     var heldSeconds: Double {

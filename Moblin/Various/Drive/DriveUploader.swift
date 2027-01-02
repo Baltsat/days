@@ -118,9 +118,19 @@ private struct DriveSidecar: Encodable {
     let video: Video
     let audio = Audio()
     let bytes: Int64
+    /// user-req: the filter cuts one recording into pieces; each says which recording it is from, its number in it and where it lies in
+    /// it (KB, 2027-01-02). `recording` is the session of the first piece. `first_frame_ms` is the clock at the first picture of the file.
+    let recording: String
+    let piece: Int
+    let offsetMs: Int64
+    let firstFrameMs: Int64?
     let events: [DriveSidecarEvent]
 
     enum CodingKeys: String, CodingKey {
+        case recording
+        case piece
+        case offsetMs = "offset_ms"
+        case firstFrameMs = "first_frame_ms"
         case stream
         case session
         case startMs = "start_ms"
@@ -141,6 +151,10 @@ private struct DriveManifest: Codable {
     var endMs: Int64?
     var info: DriveSessionInfo
     var events: [DriveSidecarEvent] = []
+    var recording: String?
+    var piece: Int?
+    var offsetMs: Int64?
+    var firstFrameMs: Int64?
     var closed = false
     var bytesTotal: Int64 = 0
     var uploadUrl: String?
@@ -246,6 +260,7 @@ enum DriveInput: Sendable {
     case segment(Data, initial: Bool)
     case backdate(Double)
     case recorderStopped(ago: Double)
+    case firstFrame(Int64)
     case event(type: String, detail: String)
     case localFile(String)
     case resume
@@ -272,6 +287,12 @@ private actor DriveEngine {
     private var early: [DriveSidecarEvent] = []
     private var takeMode: DriveSidecarEvent?
     private var backdate = 0.0
+    /// The recording that runs: pieces share it until he stops.
+    private var recording: (name: String, firstMs: Int64, pieces: Int)?
+    private var stoppedByHand: Int64?
+    /// science-ref: of his 26 recordings under 20 s since October all but two of the 12 under 5 s show a table, a keyboard or a car seat;
+    /// from 7 s on he films himself on purpose.
+    private static let accidentMs: Int64 = 5000
     private var current: DriveSession?
     private var sessions: [String: DriveSession] = [:]
     private var failures: [String: Int] = [:]
@@ -331,7 +352,21 @@ private actor DriveEngine {
             backdate = seconds
         case let .recorderStopped(ago):
             closeCurrent(ago: ago)
+        case let .firstFrame(ms):
+            if let current {
+                let manifest = current.manifest
+                if manifest.piece == 1 {
+                    recording?.firstMs = ms
+                }
+                current.manifest.firstFrameMs = ms
+                current.manifest.offsetMs = ms - (recording?.firstMs ?? ms)
+                current.save()
+            }
         case let .event(type, detail):
+            if type == "stop" {
+                recording = nil
+                stoppedByHand = detail.hasPrefix("user ") ? nowMs() : nil
+            }
             addEvent(type: type, detail: detail)
         case let .localFile(path):
             armed?.localPath = path
@@ -393,10 +428,15 @@ private actor DriveEngine {
         let name = "\(driveNameFormatter.string(from: start))_phone"
         UserDefaults(suiteName: moblinAppGroup)?.set(name, forKey: "daysTake")
         let dir = createAndGetDirectory(root: root, name: name)
+        recording = (recording?.name ?? name, recording?.firstMs ?? startMs, (recording?.pieces ?? 0) + 1)
+        stoppedByHand = nil
         let session = DriveSession(
             manifest: DriveManifest(name: name, startMs: startMs, info: info),
             dir: dir
         )
+        session.manifest.recording = recording?.name
+        session.manifest.piece = recording?.pieces
+        session.manifest.offsetMs = startMs - (recording?.firstMs ?? startMs)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
             ofItemAtPath: dir.path
@@ -442,8 +482,30 @@ private actor DriveEngine {
         session.manifest.bytesTotal = Int64(session.tailIndex * drivePartSize + session.buffer.count)
         session.save()
         current = nil
+        if let stoppedByHand, session.manifest.piece == 1, stoppedByHand - session.manifest.startMs < Self.accidentMs {
+            discard(session)
+            return
+        }
         handToGitHub(session)
         wake()
+        updateStatus()
+    }
+
+    /// user-req: a recording started by mistake and stopped at once is junk (KB, 2027-01-02). Nothing of it has gone up yet: `drain` waits.
+    /// A clip filmed by holding the button ends with its own reason and stays.
+    private func discard(_ session: DriveSession) {
+        let name = session.manifest.name
+        daysLog("accident \(name): stopped after \((stoppedByHand ?? 0) - session.manifest.startMs) ms, not kept")
+        sessions[name] = nil
+        try? FileManager.default.removeItem(at: session.dir)
+        if let path = session.manifest.info.localPath.map(daysCurrentPath) {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                daysQueue.remove(name)
+            }
+        }
         updateStatus()
     }
 
@@ -657,6 +719,7 @@ private actor DriveEngine {
             .filter { !$0.manifest.done && !$0.manifest.failed && !$0.manifest.bgActive && workers[$0.manifest.name] == nil }
             .filter { (retryAt[$0.manifest.name] ?? .distantPast) <= Date() }
             .filter { !seasonOpen || lastSeason($0) }
+            .filter { $0.manifest.closed || $0.manifest.piece != 1 || nowMs() - $0.manifest.startMs > Self.accidentMs + 3000 }
             .sorted {
                 ($0.manifest.closed ? 1 : 0, lastWeek($0) ? 0 : 1, $0.manifest.bytesTotal - $0.manifest.acked, $0.manifest.startMs)
                     < ($1.manifest.closed ? 1 : 0, lastWeek($1) ? 0 : 1, $1.manifest.bytesTotal - $1.manifest.acked, $1.manifest.startMs)
@@ -1237,6 +1300,10 @@ private actor DriveEngine {
             bytes: manifest.closed
                 ? manifest.bytesTotal
                 : Int64(session.tailIndex * drivePartSize + session.buffer.count),
+            recording: String((manifest.recording ?? manifest.name).dropLast("_phone".count)),
+            piece: manifest.piece ?? 1,
+            offsetMs: manifest.offsetMs ?? 0,
+            firstFrameMs: manifest.firstFrameMs,
             events: manifest.events
         )
         let encoder = JSONEncoder()
@@ -1412,6 +1479,10 @@ final class DriveUploader: @unchecked Sendable {
 
     func recorderStopped(ago: Double = 0) {
         inputs.yield(.recorderStopped(ago: ago))
+    }
+
+    func firstFrame(ms: Int64) {
+        inputs.yield(.firstFrame(ms))
     }
 
     func backdate(seconds: Double) {

@@ -345,7 +345,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         /// He can be a tenth of the picture high on the far side of a lawn: nobody is there only when the close search agrees.
         var sure = looked
         if looked, !person, !DaysPace.isCameraOff {
-            sure = now - lastFar >= 8
+            sure = now - lastFar >= 4
             if sure {
                 lastFar = now
                 t = CACurrentMediaTime()

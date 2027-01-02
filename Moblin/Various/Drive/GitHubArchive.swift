@@ -271,8 +271,8 @@ private actor GitHubEngine {
     private func writeIndex(tag: String, items: [GitHubItem]) async throws {
         let sidecarData = (try? Data(contentsOf: sidecarUrl(tag))) ?? Data()
         let object = (try? JSONSerialization.jsonObject(with: sidecarData) as? [String: Any]) ?? [:]
-        let startMs = (object["startMs"] as? NSNumber)?.int64Value
-        let endMs = (object["endMs"] as? NSNumber)?.int64Value
+        let startMs = (object["start_ms"] as? NSNumber)?.int64Value
+        let endMs = (object["end_ms"] as? NSNumber)?.int64Value
         let bytes = (object["bytes"] as? NSNumber)?.int64Value
             ?? items.filter { !$0.name.hasSuffix(".json") }.reduce(0) { $0 + $1.length }
         let parts = tag.prefix(10).split(separator: "-")
@@ -296,6 +296,7 @@ private actor GitHubEngine {
             "- Start: \(time(startMs))",
             "- End: \(time(endMs))",
             "- Duration: \(duration)",
+            "- Recording: \(object["recording"] as? String ?? tag), piece \(object["piece"] as? Int ?? 1)",
             "- Size: \(String(format: "%.2f", Double(bytes) / 1e9)) GB (\(bytes) bytes)",
             "- Release: https://github.com/\(githubRepo)/releases/tag/\(tag)",
             "",
