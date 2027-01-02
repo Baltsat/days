@@ -23,8 +23,8 @@ final class DaysSieve {
         case wake
     }
 
-    /// See DaysGate.look: with a look every 5 s his return is inside.
-    static let preroll = 16.0
+    /// See DaysGate.margin.
+    private var preroll = 16.0
     static let settle = 10.0
     static let rest = 20.0
     static let room = 200 << 20
@@ -54,8 +54,9 @@ final class DaysSieve {
         !UserDefaults.standard.bool(forKey: "daysKeepEmpty") && !DaysShoot.deliberate
     }
 
-    func mark(_ pts: Double, deep: Bool, doubt: Bool = false) {
+    func mark(_ pts: Double, deep: Bool, doubt: Bool = false, margin: Double = 16) {
         lock.withLock {
+            preroll = margin
             doubtSince = doubt ? doubtSince ?? pts : nil
             if deep {
                 deepSince = deepSince ?? pts
@@ -237,7 +238,8 @@ final class DaysSieve {
     }
 
     private func trim(_ end: Double) {
-        while let first = ring.first, end - first.end > Self.preroll {
+        let preroll = lock.withLock { self.preroll }
+        while let first = ring.first, end - first.end > preroll {
             skippedSeconds += first.end - first.start
             skippedBytes += first.data.count
             ring.removeFirst()

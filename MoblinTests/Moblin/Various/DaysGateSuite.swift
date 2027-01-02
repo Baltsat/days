@@ -67,6 +67,23 @@ struct DaysGateSuite {
     }
 
     @Test
+    func aSlowPhoneWaitsLonger() {
+        var gate = DaysGate()
+        gate.pace(slow: true)
+        #expect(!junk(run(110, person: false, from: started(gate))))
+        #expect(junk(run(140, person: false, from: started(gate))))
+        gate.pace(slow: false)
+        #expect(junk(run(60, person: false, from: started(gate))))
+    }
+
+    private func started(_ gate: DaysGate) -> DaysGate {
+        var gate = gate
+        gate.reset(1000)
+        gate.tick(1000)
+        return gate
+    }
+
+    @Test
     func aCarriedCameraIsNotAnEmptyRoom() {
         var gate = DaysGate()
         gate.reset(1000)

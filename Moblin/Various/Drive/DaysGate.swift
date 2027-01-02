@@ -28,6 +28,18 @@ struct DaysGate {
     /// return is late for none of them and removes 61% of the empty time; every 10 s with 12 s was late for 65, by up to 6 s. A shorter
     /// patience than 30 s removes 1-3% more and doubles the number of pieces.
     var look = 5.0
+    /// How much is kept before a return.
+    var margin = 16.0
+    /// user-req: every version fits each of his phones (KB, 2027-01-02). One look on the XS Max takes four times the time of the iPhone 13,
+    /// more when it is hot. A phone that cannot look every 5 s must not use the short patience: looks every 6-10 s were late for 6-9 returns.
+    /// science-ref: same 41 takes: a look every 15 s, 2 minutes of patience and 40 s before the return: none late, 26% of the empty time gone.
+    mutating func pace(slow: Bool) {
+        look = slow ? 15 : 5
+        left = slow ? 120 : 30
+        mute = slow ? 90 : 45
+        margin = slow ? 40 : 16
+    }
+
     /// He may speak from behind the camera with pauses.
     var mute = 45.0
     /// In the dark the eye misses him, so there it waits.

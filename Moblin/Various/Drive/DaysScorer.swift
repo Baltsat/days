@@ -38,6 +38,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var heardRms: Float = -120
     private var lastVision = 0.0
     private var lastFar = 0.0
+    private var farCost = 0.0
+    private var slow = false
     private var bucket = Bucket()
     private var minute = Cost()
     private var lastAesthetics = 0.0
@@ -97,6 +99,10 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     var skippable: Bool {
         let now = CACurrentMediaTime()
         return lock.withLock { gate.canSkip(now) || gate.canLeave(now) } && Self.enabled
+    }
+
+    var margin: Double {
+        lock.withLock { gate.margin }
     }
 
     var inDoubt: Bool {
@@ -345,7 +351,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         /// He can be a tenth of the picture high on the far side of a lawn: nobody is there only when the close search agrees.
         var sure = looked
         if looked, !person, !DaysPace.isCameraOff {
-            sure = now - lastFar >= 4
+            sure = now - lastFar >= lock.withLock { gate.look } - 1
             if sure {
                 lastFar = now
                 t = CACurrentMediaTime()
@@ -355,7 +361,16 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                     person = true
                     saw("far body", now)
                 }
-                minute.vision += CACurrentMediaTime() - t
+                let cost = CACurrentMediaTime() - t
+                minute.vision += cost
+                farCost = farCost == 0 ? cost : farCost * 0.7 + cost * 0.3
+                /// Over a second for one close search is a fifth of the time between looks. Back to the short patience at 0.7 s.
+                if slow ? farCost < 0.7 : farCost > 1 {
+                    slow.toggle()
+                    lock.withLock { gate.pace(slow: slow) }
+                    daysLog(String(format: "filter: %@, one close search takes %.2f s, thermal=%d", slow ? "slow phone, long patience" : "normal pace",
+                                   farCost, ProcessInfo.processInfo.thermalState.rawValue))
+                }
             }
         }
         bucket.personHits += person ? 1 : 0
@@ -425,8 +440,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                 self.skipped = 0
                 return value
             }
-            daysLog(String(format: "scorer frames=%d visions=%d vision=%.0fms pixels=%.1fms aesthetics=%.0fms/min audio=%.0fms/min skipped=%d",
-                           minute.frames, minute.visions, minute.vision / Double(max(minute.visions, 1)) * 1000, minute.pixels / n * 1000,
+            daysLog(String(format: "scorer frames=%d visions=%d vision=%.0fms far=%.0fms pixels=%.1fms aesthetics=%.0fms/min audio=%.0fms/min skipped=%d",
+                           minute.frames, minute.visions, minute.vision / Double(max(minute.visions, 1)) * 1000, farCost * 1000, minute.pixels / n * 1000,
                            minute.aesthetics * 1000, minute.audio * 1000, skipped))
             minute = Cost(start: now)
         }

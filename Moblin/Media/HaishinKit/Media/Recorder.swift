@@ -394,7 +394,7 @@ final class Recorder: NSObject, @unchecked Sendable {
         sieve.mark(sampleBuffer.presentationTimeStamp.seconds,
                    deep: !DaysPace.isCameraOff && (calm && DaysScorer.shared.droppable || DaysScorer.shared.trimmable)
                        || DaysScorer.shared.skippable,
-                   doubt: DaysScorer.shared.inDoubt)
+                   doubt: DaysScorer.shared.inDoubt, margin: DaysScorer.shared.margin)
         if calm || DaysPace.isCameraOff {
             if calmKeptAt.isValid,
                (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < (DaysScorer.shared.deepCalm ? 5 : DaysPace.isCameraOff ? 2 : 0.5)
