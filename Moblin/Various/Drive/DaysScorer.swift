@@ -39,7 +39,8 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     private var lastVision = 0.0
     private var lastFar = 0.0
     private var farCost = 0.0
-    private var slow = false
+    private var told = 4.0
+    private var lag = 0.0
     private var bucket = Bucket()
     private var minute = Cost()
     private var lastAesthetics = 0.0
@@ -81,11 +82,6 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         return lock.withLock { gate.isEmpty(now) } && Self.enabled
     }
 
-    var deepCalm: Bool {
-        let now = CACurrentMediaTime()
-        return lock.withLock { gate.isDeep(now) } && Self.enabled
-    }
-
     var droppable: Bool {
         let now = CACurrentMediaTime()
         return lock.withLock { gate.canDrop(now) } && Self.enabled
@@ -101,6 +97,11 @@ final class DaysScorer: NSObject, @unchecked Sendable {
         return lock.withLock { gate.canSkip(now) || gate.canLeave(now) } && Self.enabled
     }
 
+    var thin: Double {
+        let now = CACurrentMediaTime()
+        return Self.enabled ? lock.withLock { gate.thin(now) } : 0
+    }
+
     var margin: Double {
         lock.withLock { gate.margin }
     }
@@ -112,7 +113,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
 
     var shot: String {
         if calm {
-            return "calm · 2 fps"
+            return "calm"
         }
         let now = CACurrentMediaTime()
         let (seen, dark) = lock.withLock { (self.seen, self.dark) }
@@ -364,13 +365,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                 let cost = CACurrentMediaTime() - t
                 minute.vision += cost
                 farCost = farCost == 0 ? cost : farCost * 0.7 + cost * 0.3
-                /// Over a second for one close search is a fifth of the time between looks. Back to the short patience at 0.7 s.
-                if slow ? farCost < 0.7 : farCost > 1 {
-                    slow.toggle()
-                    lock.withLock { gate.pace(slow: slow) }
-                    daysLog(String(format: "filter: %@, one close search takes %.2f s, thermal=%d", slow ? "slow phone, long patience" : "normal pace",
-                                   farCost, ProcessInfo.processInfo.thermalState.rawValue))
-                }
+                breathe(late: t - now)
             }
         }
         bucket.personHits += person ? 1 : 0
@@ -386,6 +381,21 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             }
         }
         flush(force: false)
+    }
+
+    /// The close search may take a seventh of the time. When it gets slower the looks get rarer, on a hot phone by half again, and both
+    /// come back by themselves. The XS Max needs about 0.6 s for one, the iPhone 13 0.15 s.
+    /// `late`: a look waits behind the sound on the same queue, that is load too.
+    private func breathe(late: Double) {
+        let hot = ProcessInfo.processInfo.thermalState == .serious ? 1.5 : 1
+        lag = lag * 0.7 + min(max(late - 1.5, 0), 30) * 0.3
+        let pace = max(4, farCost * 7) * hot + lag
+        lock.withLock { gate.pace(pace) }
+        if abs(pace - told) > 1.5 {
+            told = pace
+            daysLog(String(format: "filter: a look every %.0f s, one close search takes %.2f s, thermal=%d", pace, farCost,
+                           ProcessInfo.processInfo.thermalState.rawValue))
+        }
     }
 
     private static func diff(_ a: [Float], _ b: [Float]) -> Float {

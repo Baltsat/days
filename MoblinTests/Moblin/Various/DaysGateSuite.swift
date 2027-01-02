@@ -67,12 +67,43 @@ struct DaysGateSuite {
     }
 
     @Test
+    func aRestedPhoneDoesNotHurryInTheMiddleOfAnAbsence() {
+        var gate = DaysGate()
+        gate.pace(15)
+        var away = run(60, person: false, from: started(gate))
+        let margin = away.margin
+        away.pace(4)
+        #expect(away.margin == margin)
+        #expect(!junk(away))
+        var back = run(10, person: true, from: away)
+        back.pace(4)
+        #expect(back.margin < margin)
+    }
+
+    @Test
+    func aLightThatFlickersDoesNotEndTheDarkWait() {
+        var gate = run(100, person: false, dark: true)
+        gate.sight(gate.lastTick, blind: false, dark: false)
+        #expect(!junk(gate))
+    }
+
+    @Test
+    func aGapWithoutLooksIsNotAnAbsence() {
+        var gate = run(20, person: false)
+        let now = gate.lastTick + 300
+        gate.tick(now)
+        gate.heard(now)
+        gate.look(now, person: false)
+        #expect(!junk(gate))
+    }
+
+    @Test
     func aSlowPhoneWaitsLonger() {
         var gate = DaysGate()
-        gate.pace(slow: true)
+        gate.pace(15)
         #expect(!junk(run(110, person: false, from: started(gate))))
         #expect(junk(run(140, person: false, from: started(gate))))
-        gate.pace(slow: false)
+        gate.pace(5)
         #expect(junk(run(60, person: false, from: started(gate))))
     }
 

@@ -395,10 +395,9 @@ final class Recorder: NSObject, @unchecked Sendable {
                    deep: !DaysPace.isCameraOff && (calm && DaysScorer.shared.droppable || DaysScorer.shared.trimmable)
                        || DaysScorer.shared.skippable,
                    doubt: DaysScorer.shared.inDoubt, margin: DaysScorer.shared.margin)
-        if calm || DaysPace.isCameraOff {
-            if calmKeptAt.isValid,
-               (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < (DaysScorer.shared.deepCalm ? 5 : DaysPace.isCameraOff ? 2 : 0.5)
-            {
+        let gap = DaysPace.isCameraOff ? 2 : DaysScorer.shared.thin
+        if gap > 0 {
+            if calmKeptAt.isValid, (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < gap {
                 return
             }
             calmKeptAt = sampleBuffer.presentationTimeStamp
