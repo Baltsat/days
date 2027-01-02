@@ -37,6 +37,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                          "typing_computer_keyboard"]
     private var heardRms: Float = -120
     private var lastVision = 0.0
+    private var lastFar = 0.0
     private var bucket = Bucket()
     private var minute = Cost()
     private var lastAesthetics = 0.0
@@ -96,6 +97,11 @@ final class DaysScorer: NSObject, @unchecked Sendable {
     var skippable: Bool {
         let now = CACurrentMediaTime()
         return lock.withLock { gate.canSkip(now) || gate.canLeave(now) } && Self.enabled
+    }
+
+    var inDoubt: Bool {
+        let now = CACurrentMediaTime()
+        return lock.withLock { gate.inDoubt(now) } && Self.enabled
     }
 
     var shot: String {
@@ -236,7 +242,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             let blind = DaysPace.isCameraOff || samples.sorted()[samples.count * 98 / 100] < 10
             lock.withLock {
                 dark = luma < 30
-                gate.sight(now, blind: blind)
+                gate.sight(now, blind: blind, dark: luma < 30)
             }
             bucket.sharp.append(sharp)
             if previous.count == samples.count {
@@ -246,7 +252,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
                     saw("motion", now)
                 }
                 if step > 20 {
-                    lock.withLock { gate.voice(now) }
+                    lock.withLock { gate.moved(now) }
                 }
                 let fromReference = Self.diff(samples, reference)
                 if fromReference > max(6, noise * 3) {
@@ -336,8 +342,24 @@ final class DaysScorer: NSObject, @unchecked Sendable {
             pose = same ? pose : outline
             lock.withLock { gate.pose(now, same: same) }
         }
+        /// He can be a tenth of the picture high on the far side of a lawn: nobody is there only when the close search agrees.
+        var sure = looked
+        if looked, !person, !DaysPace.isCameraOff {
+            sure = now - lastFar >= 8
+            if sure {
+                lastFar = now
+                t = CACurrentMediaTime()
+                if DaysPerson.far(VNImageRequestHandler(cvPixelBuffer: image, options: [:]),
+                                  tall: CVPixelBufferGetHeight(image) > CVPixelBufferGetWidth(image))
+                {
+                    person = true
+                    saw("far body", now)
+                }
+                minute.vision += CACurrentMediaTime() - t
+            }
+        }
         bucket.personHits += person ? 1 : 0
-        lock.withLock { gate.look(now, person: looked || person ? person : nil) }
+        lock.withLock { gate.look(now, person: person ? true : sure ? false : nil) }
         if let aesthetics {
             t = CACurrentMediaTime()
             requests = [aesthetics]
@@ -558,6 +580,21 @@ enum DaysPerson {
             any += a[i] || b[i] ? 1 : 0
         }
         return any == 0 ? 0 : Double(both) / Double(any)
+    }
+
+    /// science-ref: 2027-01-02 09:00, KB on a lawn 20 m away: the whole-picture search found him in 74 of 128 pictures, 21 overlapping
+    /// windows in 128 of 128, and in none of the 150 empty ones.
+    static func far(_ handler: VNImageRequestHandler, tall: Bool) -> Bool {
+        let (columns, rows) = tall ? (3, 7) : (7, 3)
+        let width = 2 / Double(columns + 1), height = 2 / Double(rows + 1)
+        let windows = (0 ..< rows * columns).map { n in
+            let request = VNDetectHumanRectanglesRequest()
+            request.upperBodyOnly = false
+            request.regionOfInterest = CGRect(x: Double(n % columns) * width / 2, y: Double(n / columns) * height / 2, width: width, height: height)
+            return request
+        }
+        try? handler.perform(windows)
+        return windows.contains { ($0.results ?? []).contains { $0.confidence > 0.5 } }
     }
 
     static func look(_ handler: VNImageRequestHandler) -> (found: Bool, outline: [Bool]) {

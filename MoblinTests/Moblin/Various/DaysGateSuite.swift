@@ -4,7 +4,7 @@ import Testing
 
 /// A minute-by-minute life of a take, one tick a second. A dropped stretch is not kept, so every way to lose KB is here.
 struct DaysGateSuite {
-    private func run(_ seconds: Int, person: Bool, voice: Int? = nil, noise: Bool = true, blind: Bool = false, hears: Bool = true,
+    private func run(_ seconds: Int, person: Bool, voice: Int? = nil, noise: Bool = true, blind: Bool = false, dark: Bool = false, hears: Bool = true,
                      from: DaysGate? = nil) -> DaysGate
     {
         var gate = from ?? DaysGate()
@@ -15,7 +15,7 @@ struct DaysGateSuite {
         for s in 1 ... seconds {
             let now = start + Double(s)
             gate.tick(now)
-            gate.sight(now, blind: blind)
+            gate.sight(now, blind: blind, dark: dark)
             if noise {
                 gate.active(now)
             }
@@ -38,13 +38,13 @@ struct DaysGateSuite {
 
     @Test
     func nobodyAndOnlyTheStreet() {
-        #expect(!junk(run(300, person: false)))
-        #expect(junk(run(320, person: false)))
+        #expect(!junk(run(40, person: false)))
+        #expect(junk(run(60, person: false)))
     }
 
     @Test
     func aVoiceKeepsAnEmptyPicture() {
-        #expect(!junk(run(1200, person: false, voice: 200)))
+        #expect(!junk(run(1200, person: false, voice: 40)))
         #expect(!junk(run(1200, person: false, voice: 100, blind: true)))
     }
 
@@ -58,6 +58,31 @@ struct DaysGateSuite {
     func kbInThePictureStays() {
         #expect(!junk(run(1200, person: true)))
         #expect(!junk(run(1200, person: true, noise: false)))
+    }
+
+    @Test
+    func theDarkIsGivenMoreTime() {
+        #expect(!junk(run(290, person: false, dark: true)))
+        #expect(junk(run(320, person: false, dark: true)))
+    }
+
+    @Test
+    func aCarriedCameraIsNotAnEmptyRoom() {
+        var gate = DaysGate()
+        gate.reset(1000)
+        for s in 1 ... 600 {
+            let now = 1000 + Double(s)
+            gate.tick(now)
+            gate.heard(now)
+            gate.active(now)
+            if s % 20 == 0 {
+                gate.moved(now)
+            }
+            if s % 10 == 0 {
+                gate.look(now, person: false)
+            }
+        }
+        #expect(!junk(gate))
     }
 
     @Test

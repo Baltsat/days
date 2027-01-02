@@ -19,7 +19,16 @@ struct DaysGate {
     /// one pose with nobody talking, singing, playing or typing is kept for 5 minutes; the rest goes to the side file like an empty
     /// stretch. KB marked quiet still stretches of 140-300 s as "keep", so shorter ones are never touched.
     var still = 300.0
-    var left = 300.0
+    /// user-req: only the parts with KB in the picture are kept; while he is behind the camera nothing is (KB, 2027-01-02).
+    /// science-ref: his take of 2027-01-02 09:00: 4 absences of 62-108 s in 10 minutes, and 5 minutes of patience kept them all. At 30 s the
+    /// archive (185 takes, 69 h) gives up 7.7% of the time; 30 of those pieces checked by eye.
+    var left = 30.0
+    /// He may speak from behind the camera with pauses.
+    var mute = 45.0
+    /// In the dark the eye misses him, so there it waits.
+    var leftDark = 300.0
+    private(set) var dark = false
+    private(set) var movedAt = 0.0
     private(set) var stillSince = 0.0
     private(set) var posedAt = 0.0
     private(set) var voicedAt = 0.0
@@ -51,19 +60,33 @@ struct DaysGate {
 
     /// user-req: a stretch can be junk with KB in it too (KB, 2026-12-30). There is no picture: the lens is covered, it is dark, or iOS took
     /// the camera away and the last frame stands blurred. Only the voice can be worth keeping then, so noise does not count.
-    mutating func sight(_ now: Double, blind: Bool) {
+    mutating func sight(_ now: Double, blind: Bool, dark: Bool = false) {
+        self.dark = dark
         blindSince = blind ? (blindSince > 0 ? blindSince : now) : 0
     }
 
-    /// Nobody has been in the picture for a while, whatever moves or sounds in it.
+    /// The last look found nobody, whatever moves or sounds in the picture.
     func isLeft(_ now: Double) -> Bool {
-        emptySince > 0 && now - emptySince > empty && now - lastTick < alive
+        emptySince > 0 && now - emptyAt < fresh && now - lastTick < alive
+    }
+
+    /// He may have left: what is filmed from here waits until that is clear.
+    func inDoubt(_ now: Double) -> Bool {
+        isLeft(now) && blindSince == 0 && !dark && now - voicedAt > 5
+    }
+
+    /// The whole picture moved: the camera is carried or somebody passed close by.
+    mutating func moved(_ now: Double) {
+        movedAt = now
+        stillSince = stillSince > 0 ? now : 0
     }
 
     /// user-req: KB is gone and only the street, a fan or leaves go on (KB, 2026-12-30). Noise and movement in the background kept such
-    /// stretches whole. A camera that is carried moves the whole picture, which counts as a voice, so his walks are not touched.
+    /// stretches whole. A camera that is carried moves the whole picture, so his walks are not touched. Without a picture canSkip decides.
     func canLeave(_ now: Double) -> Bool {
-        isLeft(now) && now - emptySince > left && now - voicedAt > left && now - emptyAt < fresh && hears(now)
+        let patience = dark ? leftDark : left
+        return isLeft(now) && blindSince == 0 && now - emptySince > patience && now - movedAt > patience
+            && now - voicedAt > max(patience, mute) && now - lastDeaf > mute && now - heardAt < fresh
     }
 
     func isBlind(_ now: Double) -> Bool {
@@ -102,6 +125,7 @@ struct DaysGate {
         stillSince = 0
         posedAt = 0
         voicedAt = now
+        movedAt = now
         lastActive = now
         lastDeaf = now
         lastTick = 0

@@ -10,6 +10,8 @@ import Foundation
 final class DaysSieve {
     enum State {
         case open
+        /// He may have left. The segments wait in memory: when he is back they all go on, and when he is gone the take ends where he left.
+        case doubt
         case paused
         case waking
     }
@@ -21,9 +23,11 @@ final class DaysSieve {
         case wake
     }
 
-    static let preroll = 20.0
+    /// A look comes every 10 s at the latest, so his return is inside.
+    static let preroll = 12.0
     static let settle = 10.0
-    static let rest = 120.0
+    static let rest = 20.0
+    static let room = 200 << 20
 
     var sideDir: URL?
     var name = ""
@@ -33,6 +37,8 @@ final class DaysSieve {
     private let lock = NSLock()
     private var deepSince: Double?
     private var deepSeen = 0.0
+    private var doubtSince: Double?
+    private var full = false
     private var ring: [(data: Data, start: Double, end: Double)] = []
     private var initSegment = Data()
     private var scales: [UInt32: UInt32] = [:]
@@ -46,8 +52,9 @@ final class DaysSieve {
         !UserDefaults.standard.bool(forKey: "daysKeepEmpty") && !DaysShoot.deliberate
     }
 
-    func mark(_ pts: Double, deep: Bool) {
+    func mark(_ pts: Double, deep: Bool, doubt: Bool = false) {
         lock.withLock {
+            doubtSince = doubt ? doubtSince ?? pts : nil
             if deep {
                 deepSince = deepSince ?? pts
                 deepSeen = pts
@@ -64,6 +71,14 @@ final class DaysSieve {
             }
             return start >= deepSince + Self.settle && end <= deepSeen + 2 && start >= resumedAt + Self.rest
         }
+    }
+
+    private func isDeep(_ end: Double) -> Bool {
+        lock.withLock { deepSince != nil && end <= deepSeen + 2 }
+    }
+
+    private func isDoubtful(_ start: Double) -> Bool {
+        lock.withLock { doubtSince.map { start >= $0 } ?? false }
     }
 
     func begin(initSegment: Data) {
@@ -83,7 +98,11 @@ final class DaysSieve {
         try? side?.close()
         side = nil
         sideFile = nil
-        lock.withLock { deepSince = nil }
+        full = false
+        lock.withLock {
+            deepSince = nil
+            doubtSince = nil
+        }
     }
 
     var heldSeconds: Double {
@@ -96,7 +115,17 @@ final class DaysSieve {
     func offer(_ data: Data, start: Double, end: Double) -> Verdict {
         switch state {
         case .open:
-            guard Self.enabled, !initSegment.isEmpty, droppable(start, end) else {
+            guard Self.enabled, !initSegment.isEmpty else {
+                return .pass(rebased(data))
+            }
+            let doubtful = isDoubtful(start)
+            full = full && doubtful
+            if doubtful, !full {
+                state = .doubt
+                ring = [(data, start, end)]
+                return .hold
+            }
+            guard droppable(start, end) else {
                 return .pass(rebased(data))
             }
             state = .paused
@@ -105,8 +134,23 @@ final class DaysSieve {
             prune()
             hold(data, start, end, trim: true)
             return .pause
+        case .doubt:
+            ring.append((data, start, end))
+            if isDeep(end) {
+                state = .paused
+                skippedSeconds = 0
+                skippedBytes = 0
+                prune()
+                trim(end)
+                return .pause
+            }
+            full = ring.reduce(0) { $0 + $1.data.count } > Self.room
+            guard full || !isDoubtful(start) else {
+                return .hold
+            }
+            return .pass(release())
         case .paused:
-            if droppable(start, end) {
+            if isDeep(end) {
                 hold(data, start, end, trim: true)
                 return .hold
             }
@@ -124,15 +168,29 @@ final class DaysSieve {
         guard state != .open else {
             return rebased(data)
         }
+        if state == .doubt {
+            return release() + rebased(data)
+        }
         if state == .waking, let last = ring.last {
             hold(data, last.end, last.end, trim: false)
         }
         return nil
     }
 
+    /// What waited in doubt, in order; the take goes on with it.
+    func release() -> Data {
+        guard state == .doubt else {
+            return Data()
+        }
+        state = .open
+        let out = ring.reduce(into: Data()) { $0.append(rebased($1.data)) }
+        ring = []
+        return out
+    }
+
     /// `opened`: the new take has a file. Without one the side file stays, for a week.
     func resume(opened: Bool) -> [Data] {
-        guard state != .open else {
+        guard state == .paused || state == .waking else {
             return []
         }
         state = .open
@@ -166,6 +224,10 @@ final class DaysSieve {
             }
             return
         }
+        self.trim(end)
+    }
+
+    private func trim(_ end: Double) {
         while let first = ring.first, end - first.end > Self.preroll {
             skippedSeconds += first.end - first.start
             skippedBytes += first.data.count

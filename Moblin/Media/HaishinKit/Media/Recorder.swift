@@ -384,7 +384,8 @@ final class Recorder: NSObject, @unchecked Sendable {
         }
         sieve.mark(sampleBuffer.presentationTimeStamp.seconds,
                    deep: !DaysPace.isCameraOff && (calm && DaysScorer.shared.droppable || DaysScorer.shared.trimmable)
-                       || DaysScorer.shared.skippable)
+                       || DaysScorer.shared.skippable,
+                   doubt: DaysScorer.shared.inDoubt)
         if calm || DaysPace.isCameraOff {
             if calmKeptAt.isValid,
                (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < (DaysScorer.shared.deepCalm ? 5 : DaysPace.isCameraOff ? 2 : 0.5)
@@ -648,6 +649,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             logger.info("recorder: Failed to finish writing \(writer.error?.localizedDescription ?? "")")
             reset()
             fileWriterQueue.async {
+                self.keepDoubt(self.fileHandle ?? self.parkedHandle)
                 driveUploader.recorderStopped()
                 self.sieve.end()
             }
@@ -662,6 +664,7 @@ final class Recorder: NSObject, @unchecked Sendable {
             }
             writer.finishWriting {
                 fileWriterQueue.async {
+                    self.keepDoubt(self.finishing[ObjectIdentifier(writer)] ?? nil)
                     driveUploader.recorderStopped()
                     self.delegate?.recorderFinished()
                     self.finishing[ObjectIdentifier(writer)] = nil
@@ -679,11 +682,21 @@ final class Recorder: NSObject, @unchecked Sendable {
         } else {
             writer.cancelWriting()
             fileWriterQueue.async {
+                self.keepDoubt(self.fileHandle ?? self.parkedHandle)
                 driveUploader.recorderStopped()
                 self.sieve.end()
             }
         }
         reset()
+    }
+
+    /// The take ends while the filter was not sure yet: what waited belongs to it.
+    private func keepDoubt(_ handle: FileHandle?) {
+        let rest = sieve.release()
+        if !rest.isEmpty {
+            handle?.write(rest)
+            driveUploader.segment(rest, initial: false)
+        }
     }
 
     private func hasAudioAndVideoBeenAppended() -> Bool {

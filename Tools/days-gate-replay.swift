@@ -52,6 +52,7 @@ struct Replay {
                 for s in 0 ..< 10 {
                     let now = Double(w.i * 10 + s) + 1
                     gate.tick(now)
+                    gate.heard(now)
                     let rms = w.rms ?? -120
                     if floor == 0 {
                         floor = rms

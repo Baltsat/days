@@ -31,7 +31,7 @@ struct DaysSieveSuite {
     @Test
     func junkIsNotStoredAndTheReturnIsWhole() throws {
         let (sieve, dir) = try sieve()
-        #expect(play(sieve) >= 20)
+        #expect(play(sieve) >= 12)
         #expect(files(dir).isEmpty)
         sieve.mark(100, deep: false)
         guard case .wake = sieve.offer(Data([100]), start: 100, end: 102) else {
@@ -42,9 +42,51 @@ struct DaysSieveSuite {
         #expect(files(dir).count == 1)
         sieve.name = "b.mp4"
         let next = sieve.resume(opened: true).map { $0[0] }
-        #expect(next.first.map { $0 <= 80 } == true)
+        #expect(next.first.map { $0 <= 88 } == true)
         #expect(next.suffix(2) == [100, 102])
         #expect(files(dir).isEmpty)
+    }
+
+    @Test
+    func aShortAbsenceStaysWhole() throws {
+        let (sieve, _) = try sieve()
+        var out: [UInt8] = []
+        for s in stride(from: 0.0, to: 60, by: 2) {
+            let away = s >= 20 && s < 40
+            sieve.mark(s, deep: false, doubt: away)
+            sieve.mark(s + 1.9, deep: false, doubt: away)
+            if case let .pass(data) = sieve.offer(Data([UInt8(s)]), start: s, end: s + 2) {
+                out += data
+            }
+        }
+        #expect(out == stride(from: 0, to: 60, by: 2).map { UInt8($0) })
+    }
+
+    @Test
+    func theTakeEndsWhereHeLeft() throws {
+        let (sieve, _) = try sieve()
+        var out: [UInt8] = [], paused = false
+        for s in stride(from: 0.0, to: 60, by: 2) {
+            sieve.mark(s, deep: s >= 50, doubt: s >= 20)
+            sieve.mark(s + 1.9, deep: s >= 50, doubt: s >= 20)
+            switch sieve.offer(Data([UInt8(s)]), start: s, end: s + 2) {
+            case let .pass(data): out += data
+            case .pause: paused = true
+            default: break
+            }
+        }
+        #expect(paused)
+        #expect(out.last == 18)
+    }
+
+    @Test
+    func stopInDoubtLosesNothing() throws {
+        let (sieve, _) = try sieve()
+        for s in stride(from: 0.0, to: 10, by: 2) {
+            sieve.mark(s, deep: false, doubt: true)
+            _ = sieve.offer(Data([UInt8(s)]), start: s, end: s + 2)
+        }
+        #expect(sieve.tail(Data([10])).map { [UInt8]($0) } == [0, 2, 4, 6, 8, 10])
     }
 
     @Test
