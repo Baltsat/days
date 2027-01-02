@@ -660,6 +660,7 @@ final class Recorder: NSObject, @unchecked Sendable {
                 self.keepDoubt(self.fileHandle ?? self.parkedHandle)
                 driveUploader.recorderStopped()
                 self.sieve.end()
+                driveUploader.resume()
             }
             return
         }
@@ -677,6 +678,7 @@ final class Recorder: NSObject, @unchecked Sendable {
                     self.delegate?.recorderFinished()
                     self.finishing[ObjectIdentifier(writer)] = nil
                     self.sieve.end()
+                    driveUploader.resume()
                     guard self.finishing.isEmpty else {
                         return
                     }
@@ -693,6 +695,7 @@ final class Recorder: NSObject, @unchecked Sendable {
                 self.keepDoubt(self.fileHandle ?? self.parkedHandle)
                 driveUploader.recorderStopped()
                 self.sieve.end()
+                driveUploader.resume()
             }
         }
         reset()
@@ -791,7 +794,7 @@ extension Recorder: AVAssetWriterDelegate {
     {
         fileWriterQueue.async {
             if let handle = self.finishing[ObjectIdentifier(writer)] {
-                if let data = self.replay ? segmentData : self.sieve.tail(segmentData) {
+                if let data = self.replay ? segmentData : self.sieve.tail(segmentData, last: true) {
                     handle?.write(data)
                     driveUploader.segment(data, initial: false)
                 }
@@ -815,7 +818,7 @@ extension Recorder: AVAssetWriterDelegate {
             guard let start = reports.map(\.earliestPresentationTimeStamp.seconds).min(),
                   let end = reports.map({ $0.earliestPresentationTimeStamp.seconds + $0.duration.seconds }).max()
             else {
-                if let data = sieve.tail(segmentData) {
+                if let data = sieve.tail(segmentData, last: false) {
                     fileHandle?.write(data)
                     driveUploader.segment(data, initial: false)
                 }

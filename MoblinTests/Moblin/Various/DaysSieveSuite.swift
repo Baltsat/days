@@ -49,7 +49,7 @@ struct DaysSieveSuite {
 
     @Test
     func aShortAbsenceStaysWhole() throws {
-        let (sieve, _) = try sieve()
+        let (sieve, dir) = try sieve()
         var out: [UInt8] = []
         for s in stride(from: 0.0, to: 60, by: 2) {
             let away = s >= 20 && s < 40
@@ -60,11 +60,12 @@ struct DaysSieveSuite {
             }
         }
         #expect(out == stride(from: 0, to: 60, by: 2).map { UInt8($0) })
+        #expect(files(dir).isEmpty)
     }
 
     @Test
     func theTakeEndsWhereHeLeft() throws {
-        let (sieve, _) = try sieve()
+        let (sieve, dir) = try sieve()
         var out: [UInt8] = [], paused = false
         for s in stride(from: 0.0, to: 60, by: 2) {
             sieve.mark(s, deep: s >= 50, doubt: s >= 20)
@@ -77,6 +78,7 @@ struct DaysSieveSuite {
         }
         #expect(paused)
         #expect(out.last == 18)
+        #expect(files(dir).isEmpty)
     }
 
     @Test
@@ -86,7 +88,57 @@ struct DaysSieveSuite {
             sieve.mark(s, deep: false, doubt: true)
             _ = sieve.offer(Data([UInt8(s)]), start: s, end: s + 2)
         }
-        #expect(sieve.tail(Data([10])).map { [UInt8]($0) } == [0, 2, 4, 6, 8, 10])
+        #expect(sieve.tail(Data([10]), last: true).map { [UInt8]($0) } == [0, 2, 4, 6, 8, 10])
+    }
+
+    @Test
+    func anOddSegmentInAnEmptyRoomWakesNobody() throws {
+        let (sieve, dir) = try sieve()
+        _ = play(sieve)
+        #expect(sieve.tail(Data([100]), last: false) == nil)
+        #expect(sieve.state == .paused)
+        #expect(files(dir).isEmpty)
+    }
+
+    @Test
+    func theJunkOfOldBuildsIsNotUploaded() throws {
+        let (_, dir) = try sieve()
+        try Data([1]).write(to: dir.appendingPathComponent("old.mp4.empty.mp4"))
+        #expect(DaysSieve.keptFiles(in: dir).isEmpty)
+    }
+
+    @Test
+    func aKillWhileTheStretchIsUnjudgedLeavesItOnDisk() throws {
+        let (sieve, dir) = try sieve()
+        for s in stride(from: 0.0, to: 10, by: 2) {
+            sieve.mark(s, deep: false, doubt: true)
+            _ = sieve.offer(Data([UInt8(s)]), start: s, end: s + 2)
+        }
+        let names = files(dir)
+        #expect(names.count == 1)
+        let data = try Data(contentsOf: dir.appendingPathComponent(names[0]))
+        #expect(data.contains(0) && data.contains(8))
+        #expect(DaysSieve.keptFiles(in: dir).isEmpty)
+        DaysSieve.setWritingSide(nil)
+        #expect(DaysSieve.keptFiles(in: dir).count == 1)
+    }
+
+    /// He walks in during the same second the recording is stopped. The look has not run; the take is already closed.
+    @Test
+    func aStopInTheSecondHeReturnsKeepsThatSecond() throws {
+        let (sieve, dir) = try sieve()
+        _ = play(sieve)
+        #expect(files(dir).isEmpty)
+        _ = sieve.tail(Data([100]), last: true)
+        sieve.end()
+        let names = files(dir)
+        #expect(names.count == 1)
+        let bytes = [UInt8](try Data(contentsOf: dir.appendingPathComponent(names[0])))
+        #expect(bytes.contains(100))
+        #expect(bytes.contains { $0 >= 80 && $0 < 100 && $0 % 2 == 0 })
+        let created = try dir.appendingPathComponent(names[0]).resourceValues(forKeys: [.creationDateKey]).creationDate
+        #expect((created?.timeIntervalSinceNow ?? 0) < -10)
+        #expect(DaysSieve.keptFiles(in: dir).count == 1)
     }
 
     @Test

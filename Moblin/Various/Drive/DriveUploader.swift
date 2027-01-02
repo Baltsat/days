@@ -266,7 +266,7 @@ enum DriveInput: Sendable {
     case resume
     case background(Bool)
     case bgFinished(String)
-    case requeue(name: String, startMs: Int64, path: String, width: Int, height: Int)
+    case requeue(name: String, startMs: Int64, path: String, width: Int, height: Int, codec: String?)
     case watchdog
 }
 
@@ -379,8 +379,8 @@ private actor DriveEngine {
             inBackground = value
             recover()
             wake()
-        case let .requeue(name, startMs, path, width, height):
-            requeue(name: name, startMs: startMs, path: path, width: width, height: height)
+        case let .requeue(name, startMs, path, width, height, codec):
+            requeue(name: name, startMs: startMs, path: path, width: width, height: height, codec: codec)
             wake()
         case .bgFinished:
             recover()
@@ -579,7 +579,7 @@ private actor DriveEngine {
         return true
     }
 
-    private func requeue(name: String, startMs: Int64, path: String, width: Int = 1920, height: Int = 1080) {
+    private func requeue(name: String, startMs: Int64, path: String, width: Int = 1920, height: Int = 1080, codec: String? = nil) {
         let dir = root.appending(component: name)
         guard sessions[name] == nil, !FileManager.default.fileExists(atPath: dir.path),
               let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? Int64, size > 0
@@ -588,7 +588,7 @@ private actor DriveEngine {
         }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var manifest = DriveManifest(name: name, startMs: startMs, info: DriveSessionInfo(
-            device: "iPhone", codec: width == 1920 ? "h264" : "hevc", width: width, height: height, fps: 30,
+            device: "iPhone", codec: codec ?? (width == 1920 ? "h264" : "hevc"), width: width, height: height, fps: 30,
             bitrateKbps: width == 1920 ? 12000 : DaysFace.bitrate / 1000, localPath: path
         ))
         manifest.closed = true
@@ -605,6 +605,16 @@ private actor DriveEngine {
         for file in daysScreenFiles() {
             let name = file.deletingPathExtension().lastPathComponent
             requeue(name: name, startMs: daysScreenStartMs(name), path: file.path)
+        }
+        /// What the filter had not judged when the app was killed or stopped goes up as a take of its own, under its own time.
+        for file in DaysSieve.keptFiles(in: createAndGetDirectoryWithoutBackup(name: "DaysEmpty"))
+            where !FileManager.default.fileExists(atPath: file.path + ".done")
+        {
+            let start = (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date()
+            let name = "\(driveNameFormatter.string(from: start))_phone"
+            requeue(name: name, startMs: Int64(start.timeIntervalSince1970 * 1000), path: file.path, codec: "hevc")
+            daysLog("filter: unjudged end goes up as \(name)")
+            FileManager.default.createFile(atPath: file.path + ".done", contents: nil)
         }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
         for name in names.sorted() where sessions[name] == nil {
@@ -1501,8 +1511,8 @@ final class DriveUploader: @unchecked Sendable {
         inputs.yield(.resume)
     }
 
-    func requeue(name: String, startMs: Int64, path: String, width: Int = 1920, height: Int = 1080) {
-        inputs.yield(.requeue(name: name, startMs: startMs, path: path, width: width, height: height))
+    func requeue(name: String, startMs: Int64, path: String, width: Int = 1920, height: Int = 1080, codec: String? = nil) {
+        inputs.yield(.requeue(name: name, startMs: startMs, path: path, width: width, height: height, codec: codec))
     }
 }
 

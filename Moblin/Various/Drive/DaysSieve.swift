@@ -10,7 +10,7 @@ import Foundation
 final class DaysSieve {
     enum State {
         case open
-        /// He may have left. The segments wait in memory: when he is back they all go on, and when he is gone the take ends where he left.
+        /// He may have left. The segments wait here and in the side file: when he is back they all go on and the copy is deleted, and when he is gone the take ends where he left.
         case doubt
         case paused
         case waking
@@ -48,7 +48,28 @@ final class DaysSieve {
     private var shift: [UInt32: UInt64] = [:]
     private var side: FileHandle?
     private var sideFile: URL?
+    private var sideShift: [UInt32: UInt64] = [:]
+    private var storedAt: Swift.Set<Int> = []
     private var resumedAt = -1000.0
+    /// Files of builds up to 468 end in ".empty.mp4": judged junk of the last week, never uploaded.
+    private static let keptSuffix = ".kept.mp4"
+    private static let writing = NSLock()
+    private static var writingName: String?
+
+    /// The side file this process is still writing. A kill clears it; what is left on disk is then uploaded.
+    static var writingSide: String? {
+        writing.withLock { writingName }
+    }
+
+    static func setWritingSide(_ name: String?) {
+        writing.withLock { writingName = name }
+    }
+
+    static func keptFiles(in dir: URL) -> [URL] {
+        let writing = writingSide
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.filter { $0.hasSuffix(keptSuffix) && $0 != writing }.sorted().map { dir.appending(component: $0) }
+    }
 
     static var enabled: Bool {
         !UserDefaults.standard.bool(forKey: "daysKeepEmpty") && !DaysShoot.deliberate
@@ -95,12 +116,15 @@ final class DaysSieve {
         state = .open
         ring = []
         shift = [:]
+        sideShift = [:]
+        storedAt = []
         resumedAt = -1000
         skippedSeconds = 0
         skippedBytes = 0
         try? side?.close()
         side = nil
         sideFile = nil
+        Self.setWritingSide(nil)
         full = false
         lock.withLock {
             deepSince = nil
@@ -131,6 +155,7 @@ final class DaysSieve {
             if doubtful, !full {
                 state = .doubt
                 ring = [(data, start, end)]
+                store(data, start)
                 return .hold
             }
             guard droppable(start, end) else {
@@ -145,8 +170,10 @@ final class DaysSieve {
             return .pause
         case .doubt:
             ring.append((data, start, end))
+            store(data, start)
             if isDeep(end) {
                 state = .paused
+                dropSide()
                 cutSeconds = heldSeconds
                 skippedSeconds = 0
                 skippedBytes = 0
@@ -165,7 +192,7 @@ final class DaysSieve {
                 return .hold
             }
             state = .waking
-            ring.forEach { store($0.data) }
+            ring.forEach { store($0.data, $0.start) }
             hold(data, start, end, trim: false)
             return .wake
         case .waking:
@@ -174,15 +201,19 @@ final class DaysSieve {
         }
     }
 
-    func tail(_ data: Data) -> Data? {
+    /// `last`: the recording has stopped and this is its end. He may have walked in with it, before the next look.
+    func tail(_ data: Data, last: Bool) -> Data? {
         guard state != .open else {
             return rebased(data)
         }
         if state == .doubt {
             return release() + rebased(data)
         }
-        if state == .waking, let last = ring.last {
-            hold(data, last.end, last.end, trim: false)
+        if state == .waking || last, let end = ring.last?.end {
+            hold(data, end, end, trim: false)
+            if last {
+                writeRingToSide()
+            }
         }
         return nil
     }
@@ -195,6 +226,7 @@ final class DaysSieve {
         state = .open
         let out = ring.reduce(into: Data()) { $0.append(rebased($1.data)) }
         ring = []
+        dropSide()
         return out
     }
 
@@ -216,19 +248,23 @@ final class DaysSieve {
         }
         let out = ring.map { rebased($0.data) }
         ring = []
-        try? side?.close()
-        side = nil
-        if opened, let sideFile {
-            try? FileManager.default.removeItem(at: sideFile)
+        if opened {
+            dropSide()
+        } else {
+            try? side?.close()
+            side = nil
+            sideFile = nil
+            sideShift = [:]
+            storedAt = []
+            Self.setWritingSide(nil)
         }
-        sideFile = nil
         return out
     }
 
     private func hold(_ data: Data, _ start: Double, _ end: Double, trim: Bool) {
         ring.append((data, start, end))
         guard trim else {
-            store(data)
+            store(data, start)
             while ring.count > 1, ring.reduce(0, { $0 + $1.data.count }) > 64 << 20 {
                 ring.removeFirst()
             }
@@ -246,17 +282,75 @@ final class DaysSieve {
         }
     }
 
-    private func store(_ data: Data) {
+    private func store(_ data: Data, _ start: Double) {
+        let key = Int((start * 1000).rounded())
+        guard storedAt.insert(key).inserted else {
+            return
+        }
         if side == nil, let sideDir, !name.isEmpty {
-            let url = sideDir.appendingPathComponent(name + ".empty.mp4")
+            let url = sideDir.appendingPathComponent(name + Self.keptSuffix)
             sideFile = url
             if !FileManager.default.fileExists(atPath: url.path) {
                 try? initSegment.write(to: url)
             }
             side = try? FileHandle(forWritingTo: url)
             _ = try? side?.seekToEnd()
+            Self.setWritingSide(url.lastPathComponent)
         }
-        try? side?.write(contentsOf: data)
+        if sideShift.isEmpty {
+            sideShift = Self.shift(of: data, scales: scales, audio: audioTrack)
+        }
+        try? side?.write(contentsOf: rebased(data, by: sideShift))
+        try? side?.synchronize()
+    }
+
+    /// One file, starting at zero, of exactly what the ring holds. Replaces whatever was written for the absence.
+    private func writeRingToSide() {
+        guard let sideDir, !name.isEmpty, let first = ring.first else {
+            return
+        }
+        let url = sideDir.appendingPathComponent(name + Self.keptSuffix)
+        let tmp = sideDir.appendingPathComponent(name + ".kept.writing")
+        let shift = Self.shift(of: first.data, scales: scales, audio: audioTrack)
+        var body = initSegment
+        for item in ring {
+            body.append(rebased(item.data, by: shift))
+        }
+        do {
+            try body.write(to: tmp, options: .atomic)
+            try? side?.close()
+            side = nil
+            if FileManager.default.fileExists(atPath: url.path) {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+            } else {
+                try FileManager.default.moveItem(at: tmp, to: url)
+            }
+            sideFile = url
+            sideShift = shift
+            storedAt = Swift.Set(ring.map { Int(($0.start * 1000).rounded()) })
+            side = try? FileHandle(forWritingTo: url)
+            _ = try? side?.seekToEnd()
+            Self.setWritingSide(url.lastPathComponent)
+            let span = (ring.last?.end ?? first.start) - first.start
+            try? FileManager.default.setAttributes(
+                [.creationDate: Date().addingTimeInterval(-span)],
+                ofItemAtPath: url.path
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+        }
+    }
+
+    private func dropSide() {
+        try? side?.close()
+        side = nil
+        if let sideFile {
+            try? FileManager.default.removeItem(at: sideFile)
+        }
+        sideFile = nil
+        sideShift = [:]
+        storedAt = []
+        Self.setWritingSide(nil)
     }
 
     private func prune() {
@@ -284,6 +378,10 @@ final class DaysSieve {
     }
 
     private func rebased(_ data: Data) -> Data {
+        rebased(data, by: shift)
+    }
+
+    private func rebased(_ data: Data, by shift: [UInt32: UInt64]) -> Data {
         guard !shift.isEmpty else {
             return data
         }
@@ -296,6 +394,18 @@ final class DaysSieve {
             Self.write(&bytes, offset, wide ? 8 : 4, value > sub ? value - sub : 0)
         }
         return Data(bytes)
+    }
+
+    private static func shift(of data: Data, scales: [UInt32: UInt32], audio: UInt32?) -> [UInt32: UInt64] {
+        guard let audio, let scale = scales[audio], scale > 0, let base = decodeTimes(data)[audio] else {
+            return [:]
+        }
+        let seconds = Double(base) / Double(scale)
+        var out: [UInt32: UInt64] = [:]
+        for (track, scale) in scales {
+            out[track] = UInt64((seconds * Double(scale)).rounded())
+        }
+        return out
     }
 
     private static func read(_ b: [UInt8], _ at: Int, _ count: Int) -> UInt64 {
