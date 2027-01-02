@@ -245,7 +245,7 @@ enum DriveInput: Sendable {
     case disarm
     case segment(Data, initial: Bool)
     case backdate(Double)
-    case recorderStopped
+    case recorderStopped(ago: Double)
     case event(type: String, detail: String)
     case localFile(String)
     case resume
@@ -329,8 +329,8 @@ private actor DriveEngine {
             ingest(data, initial: initial)
         case let .backdate(seconds):
             backdate = seconds
-        case .recorderStopped:
-            closeCurrent()
+        case let .recorderStopped(ago):
+            closeCurrent(ago: ago)
         case let .event(type, detail):
             addEvent(type: type, detail: detail)
         case let .localFile(path):
@@ -430,7 +430,7 @@ private actor DriveEngine {
         session.tailIndex = index + 1
     }
 
-    private func closeCurrent() {
+    private func closeCurrent(ago: Double = 0) {
         guard let session = current else {
             return
         }
@@ -438,7 +438,7 @@ private actor DriveEngine {
         try? session.handle?.close()
         session.handle = nil
         session.manifest.closed = true
-        session.manifest.endMs = nowMs()
+        session.manifest.endMs = nowMs() - Int64(ago * 1000)
         session.manifest.bytesTotal = Int64(session.tailIndex * drivePartSize + session.buffer.count)
         session.save()
         current = nil
@@ -1410,8 +1410,8 @@ final class DriveUploader: @unchecked Sendable {
         inputs.yield(.segment(data, initial: initial))
     }
 
-    func recorderStopped() {
-        inputs.yield(.recorderStopped)
+    func recorderStopped(ago: Double = 0) {
+        inputs.yield(.recorderStopped(ago: ago))
     }
 
     func backdate(seconds: Double) {

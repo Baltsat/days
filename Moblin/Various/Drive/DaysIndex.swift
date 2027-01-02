@@ -489,7 +489,12 @@ final class DaysIndex: ObservableObject {
             self.lastStallRestart = Date()
             model.daysRestartRecorder(attachCamera: false)
         }.store(in: &cancellables)
-        NotificationCenter.default.publisher(for: .daysEmptyPause).receive(on: DispatchQueue.main).sink { [weak model] _ in
+        NotificationCenter.default.publisher(for: .daysEmptyPause).receive(on: DispatchQueue.main).sink { [weak self, weak model] note in
+            if let self, let item = self.lastTake() {
+                var ends = UserDefaults.standard.dictionary(forKey: daysIndexEndsKey) as? [String: Int64] ?? [:]
+                ends[item.name] = self.nowMs() - Int64((note.object as? Double ?? 0) * 1000)
+                UserDefaults.standard.set(ends, forKey: daysIndexEndsKey)
+            }
             guard let model, model.streamOverlay.isTorchOn else {
                 return
             }
@@ -605,9 +610,9 @@ final class DaysIndex: ObservableObject {
             captureThumb()
             finalizeSprite()
             var ends = UserDefaults.standard.dictionary(forKey: daysIndexEndsKey) as? [String: Int64] ?? [:]
-            for item in daysQueue.items
-                where ends[item.name] == nil && recordingStartMs > 0 && item.startMs >= recordingStartMs - 120_000
-            {
+            /// Only the last take of the recording ends now; the filter closed the others earlier. On 2027-01-01 three takes of 2 minutes got
+            /// 130-250 minutes here.
+            if let item = lastTake(), ends[item.name] == nil, recordingStartMs > 0, item.startMs >= recordingStartMs - 120_000 {
                 ends[item.name] = now
             }
             UserDefaults.standard.set(ends, forKey: daysIndexEndsKey)
@@ -625,10 +630,24 @@ final class DaysIndex: ObservableObject {
         push()
     }
 
+    private func lastTake() -> DaysQueueItem? {
+        daysQueue.items.filter { !$0.name.hasSuffix("_webcam") }.max { $0.startMs < $1.startMs }
+    }
+
     private func rebuildPhone() {
         let recording = model?.isRecording ?? false
         phoneRecording = recording
-        let ends = UserDefaults.standard.dictionary(forKey: daysIndexEndsKey) as? [String: Int64] ?? [:]
+        var ends = UserDefaults.standard.dictionary(forKey: daysIndexEndsKey) as? [String: Int64] ?? [:]
+        /// A take cannot last into the next one: such an end is the old mistake, the length of the file decides then.
+        let starts = (daysQueue.items.map { ($0.name, $0.startMs) } + storedHistory().scenes.map { ($0.session, $0.startMs) })
+            .filter { !$0.0.hasSuffix("_webcam") }
+        let wrong = starts.filter { take in
+            ends[take.0].map { end in starts.contains { $0.1 > take.1 && $0.1 < end - 60_000 } } ?? false
+        }
+        if !wrong.isEmpty {
+            wrong.forEach { ends[$0.0] = nil }
+            UserDefaults.standard.set(ends, forKey: daysIndexEndsKey)
+        }
         let phoneThumbs = UserDefaults.standard.dictionary(forKey: daysIndexThumbsKey) as? [String: [String]] ?? [:]
         let phoneSprites = (UserDefaults.standard.dictionary(forKey: daysIndexSpritesKey) as? [String: [String: Any]] ?? [:])
             .compactMapValues { DaysSprite($0) }

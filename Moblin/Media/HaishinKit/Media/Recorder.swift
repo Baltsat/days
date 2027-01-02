@@ -811,8 +811,8 @@ extension Recorder: AVAssetWriterDelegate {
                 let why = DaysScorer.shared.skippable ? "nobody or no picture, and no voice" : DaysScorer.shared.trimmable ? "still" : "empty"
                 daysLog(String(format: "sieve: %@ since %.0f s, take closed, the rest is not kept", why, start))
                 driveUploader.event(type: "empty", detail: why == "empty" ? "pause" : why)
-                NotificationCenter.default.post(name: .daysEmptyPause, object: nil)
-                driveUploader.recorderStopped()
+                NotificationCenter.default.post(name: .daysEmptyPause, object: sieve.cutSeconds)
+                driveUploader.recorderStopped(ago: sieve.cutSeconds)
                 fileHandle = nil
                 return
             case .hold:

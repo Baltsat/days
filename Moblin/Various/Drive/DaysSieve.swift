@@ -34,6 +34,8 @@ final class DaysSieve {
     private(set) var state = State.open
     private(set) var skippedSeconds = 0.0
     private(set) var skippedBytes = 0
+    /// How long ago the take really ended when it is closed: the time that waited in doubt.
+    private(set) var cutSeconds = 0.0
     private let lock = NSLock()
     private var deepSince: Double?
     private var deepSeen = 0.0
@@ -129,6 +131,7 @@ final class DaysSieve {
                 return .pass(rebased(data))
             }
             state = .paused
+            cutSeconds = end - start
             skippedSeconds = 0
             skippedBytes = 0
             prune()
@@ -138,6 +141,7 @@ final class DaysSieve {
             ring.append((data, start, end))
             if isDeep(end) {
                 state = .paused
+                cutSeconds = heldSeconds
                 skippedSeconds = 0
                 skippedBytes = 0
                 prune()
