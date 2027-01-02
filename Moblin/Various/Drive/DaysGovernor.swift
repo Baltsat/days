@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 
 final class DaysGovernor: @unchecked Sendable {
     static let shared = DaysGovernor()
@@ -18,6 +19,7 @@ final class DaysGovernor: @unchecked Sendable {
     private var sent = 0
     private var tickAt = Date()
     private var stalls = 0
+    private var stall = DaysStall()
 
     static var bytesPerSecond: Double {
         shared.lock.withLock { shared.rate }
@@ -50,6 +52,32 @@ final class DaysGovernor: @unchecked Sendable {
 
     static func noteDroppedFrame() {
         shared.lock.withLock { shared.dropped += 1 }
+    }
+
+    /// user-req: recording comes first. While it loses frames the filter rests and everything filmed is kept.
+    static var strained: Bool {
+        let now = CACurrentMediaTime()
+        return shared.lock.withLock { shared.stall.isStrained(now) }
+    }
+
+    static func noteVideoFrame(written: Bool) {
+        if !written {
+            noteDroppedFrame()
+        }
+        let now = CACurrentMediaTime()
+        switch shared.lock.withLock({ shared.stall.frame(now, written: written) }) {
+        case .fine:
+            break
+        case .strained:
+            daysLog("recorder: most frames are lost, the filter rests")
+            DaysScorer.shared.reset()
+        case .stalled:
+            daysLog("recorder: most frames are lost for 6 s, starting a fresh file")
+            DaysScorer.shared.reset()
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .daysRecorderStalled, object: nil)
+            }
+        }
     }
 
     static func start() {

@@ -136,6 +136,7 @@ final class DaysScorer: NSObject, @unchecked Sendable {
 
     static var enabled: Bool {
         !UserDefaults.standard.bool(forKey: "daysScorerOff") && ProcessInfo.processInfo.thermalState != .critical
+            && !DaysGovernor.strained
     }
 
     func offerVideo(_ sampleBuffer: CMSampleBuffer) {

@@ -238,7 +238,7 @@ private final class DeviceOutputHandler: NSObject, AVCaptureVideoDataOutputSampl
     }
 
     func captureOutput(_: AVCaptureOutput, didDrop _: CMSampleBuffer, from _: AVCaptureConnection) {
-        DaysGovernor.noteDroppedFrame()
+        DaysGovernor.noteVideoFrame(written: false)
     }
 }
 

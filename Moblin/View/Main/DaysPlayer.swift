@@ -54,7 +54,9 @@ enum DaysPlayer {
 
     static func play(angle: DaysAngle, startMs: Int64, at seconds: Double? = nil, asked: Bool = false) {
         let youtube = angle.youtube.flatMap { id in
-            URL(string: "https://youtu.be/\(id)?t=\(angle.youtubeOffset + Int(seconds ?? 0))")
+            let at = Int(seconds ?? 0)
+            let out = angle.youtubeCuts.reduce(0) { $0 + max(0, min(at, $1[1]) - $1[0]) }
+            return URL(string: "https://youtu.be/\(id)?t=\(angle.youtubeOffset + at - out)")
         }
         if let youtube {
             UIApplication.shared.open(youtube)

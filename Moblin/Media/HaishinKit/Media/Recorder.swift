@@ -398,14 +398,13 @@ final class Recorder: NSObject, @unchecked Sendable {
         let gap = DaysPace.isCameraOff ? 2 : DaysScorer.shared.thin
         if gap > 0 {
             if calmKeptAt.isValid, (sampleBuffer.presentationTimeStamp - calmKeptAt).seconds < gap {
+                DaysGovernor.noteVideoFrame(written: true)
                 return
             }
             calmKeptAt = sampleBuffer.presentationTimeStamp
         }
         do {
-            if try !input.append(sampleBuffer) {
-                DaysGovernor.noteDroppedFrame()
-            }
+            try DaysGovernor.noteVideoFrame(written: input.append(sampleBuffer))
         } catch {
             logger.info("""
             recorder: video: Append failed with \(writer.error?.localizedDescription ?? "") \

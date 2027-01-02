@@ -57,6 +57,8 @@ struct DaysAngle: Equatable {
     var angle: String
     var youtube: String?
     var youtubeOffset = 0
+    /// Seconds of the take that the video leaves out: [from, to].
+    var youtubeCuts: [[Int]] = []
     var driveId: String?
     var bytes: Int64
     var uploaded: Int64
@@ -481,7 +483,7 @@ final class DaysIndex: ObservableObject {
             guard let self, let model, model.isRecording, model.isRecorderRecording else {
                 return
             }
-            guard self.stallRestarts < 3, Date().timeIntervalSince(self.lastStallRestart) > 45 else {
+            guard Date().timeIntervalSince(self.lastStallRestart) > (self.stallRestarts < 3 ? 45 : 600) else {
                 daysLog("recorder: stall restart skipped (\(self.stallRestarts) this take)")
                 return
             }
@@ -878,7 +880,11 @@ final class DaysIndex: ObservableObject {
                     scene.angles[index].tag = archiveTag(scene.session, scene.angles[index].angle)
                     if let id = daysVodId(youTubeMap, session: scene.session, angle: scene.angles[index].angle) {
                         scene.angles[index].youtube = id
-                        scene.angles[index].youtubeOffset = youTubeOffsets[daysVodKey(session: scene.session, angle: scene.angles[index].angle)] ?? 0
+                        let key = daysVodKey(session: scene.session, angle: scene.angles[index].angle)
+                        scene.angles[index].youtubeOffset = youTubeOffsets[key] ?? 0
+                        scene.angles[index].youtubeCuts = youTubeOffsets.compactMap { name, to in
+                            name.hasPrefix(key + "#") ? Int(name.dropFirst(key.count + 1)).map { [$0, to] } : nil
+                        }.sorted { $0[0] < $1[0] }
                     }
                 }
                 for index in scene.angles.indices where scene.angles[index].thumbs.isEmpty {
